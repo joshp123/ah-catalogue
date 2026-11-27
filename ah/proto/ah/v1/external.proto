@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package ah.v1;
+
+import "ah/v1/catalog.proto";
+
+enum ExternalSource {
+  EXTERNAL_SOURCE_UNSPECIFIED = 0;
+  EXTERNAL_SOURCE_MEALIESHOPPER_AHPRIJSINDEX = 1;
+  EXTERNAL_SOURCE_MEALIESHOPPER_OFFERS = 2;
+  EXTERNAL_SOURCE_ZENODO_SUPERMARKETS = 3;
+  EXTERNAL_SOURCE_CHECKJEBON = 4;
+  EXTERNAL_SOURCE_LEGACY_AH_SYNC = 5;
+}
+
+// Lossless run-length-encoded historical price interval for one AH SKU from an external source.
+message ExternalPriceInterval {
+  ExternalSource source = 1;
+  int64 sku = 2;
+  string valid_from = 3;  // YYYY-MM-DD (inclusive)
+  string valid_until = 4; // YYYY-MM-DD (inclusive)
+  int32 price_cents = 5;
+  string pack_size_raw = 6;
+  string title = 7;
+  string brand = 8;
+  string category = 9;
+  bool may_include_promo = 10;
+  UnitBasis unit_basis = 11;
+  double unit_price_eur = 12;
+  int32 observations = 13; // Number of raw daily/weekly points collapsed into this interval
+}
+
+// Historical promotional offer from an external source (e.g. MealieShopper 2008-2026 folder archive).
+message ExternalOffer {
+  ExternalSource source = 1;
+  string offer_key = 2; // Source-specific ID (e.g. "folder:..." or numeric SKU)
+  int64 sku = 3;        // 0 when folder-only / unlinked to a numeric AH SKU
+  string valid_from = 4;
+  string valid_until = 5;
+  int32 price_cents = 6;
+  int32 price_before_cents = 7;
+  string promo_label = 8;
+  string title = 9;
+  string brand = 10;
+  string unit_size = 11;
+}

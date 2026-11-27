@@ -1,0 +1,209 @@
+syntax = "proto3";
+
+package ah.v1;
+
+enum ShopType {
+  SHOP_TYPE_UNSPECIFIED = 0;
+  SHOP_TYPE_AH = 1;
+  SHOP_TYPE_GALL = 2;
+  SHOP_TYPE_ETOS = 3;
+  SHOP_TYPE_VOORDEELSHOP = 4;
+  SHOP_TYPE_BLOEMENSHOP = 5;
+}
+
+enum AvailabilityStatus {
+  AVAILABILITY_STATUS_UNSPECIFIED = 0;
+  AVAILABILITY_STATUS_AVAILABLE = 1;
+  AVAILABILITY_STATUS_FUTURE_ASSORTMENT = 2;
+  AVAILABILITY_STATUS_UNAVAILABLE = 3;
+}
+
+enum ChannelState {
+  CHANNEL_STATE_UNSPECIFIED = 0;
+  CHANNEL_STATE_ORDERABLE_ONLINE = 1;
+  CHANNEL_STATE_IN_STORE_ONLY = 2;
+  CHANNEL_STATE_COMING_SOON = 3;
+  CHANNEL_STATE_TEMPORARILY_UNAVAILABLE = 4;
+  CHANNEL_STATE_DEACTIVATED = 5;
+}
+
+enum UnitBasis {
+  UNIT_BASIS_UNSPECIFIED = 0;
+  UNIT_BASIS_KILOGRAM = 1;
+  UNIT_BASIS_LITRE = 2;
+  UNIT_BASIS_PIECE = 3;
+  UNIT_BASIS_WASH = 4;
+  UNIT_BASIS_ROLL = 5;
+  UNIT_BASIS_METRE = 6;
+}
+
+enum PromoEligibility {
+  PROMO_ELIGIBILITY_UNSPECIFIED = 0;
+  PROMO_ELIGIBILITY_PUBLIC = 1;
+  PROMO_ELIGIBILITY_GALL_CARD = 2;
+  PROMO_ELIGIBILITY_ONLINE_ONLY = 3;
+  PROMO_ELIGIBILITY_NO_SAVING = 4;
+}
+
+message TaxonomyNode {
+  int64 id = 1;
+  string name = 2;
+}
+
+message ImageRendition {
+  string url = 1;
+  int32 width = 2;
+  int32 height = 3;
+}
+
+message ImageEntry {
+  ImageRendition small = 1;
+  ImageRendition medium = 2;
+  ImageRendition large = 3;
+}
+
+message PromotionLabel {
+  string top_text = 1;
+  string center_text = 2;
+  string bottom_text = 3;
+}
+
+message StructuredDiscountLabel {
+  string code = 1;
+  string default_description = 2;
+  int32 count = 3;
+  int32 free_count = 4;
+  int32 price_cents = 5;
+  double percentage = 6;
+  string unit = 7;
+}
+
+message Discount {
+  string description = 1;
+  string promotion_type = 2;
+  string segment_type = 3;
+  int64 segment_id = 4;
+  repeated string tiered_offer = 5;
+  repeated PromotionLabel promotion_labels = 6;
+
+  // Enriched from AH REST v2 when available.
+  string bonus_start_date = 7; // YYYY-MM-DD (Europe/Amsterdam)
+  string bonus_end_date = 8;   // YYYY-MM-DD (Europe/Amsterdam)
+  string bonus_period_description = 9;
+  repeated StructuredDiscountLabel structured_labels = 10;
+
+  // Derived semantics.
+  PromoEligibility eligibility = 11;
+  int32 min_qualifying_qty = 12;
+  int32 effective_unit_price_cents = 13; // 0 when unresolved / multi-tier / no saving
+  bool has_resolved_effective_price = 14;
+}
+
+message Price {
+  // Raw integer euro cents directly from AH priceV2.
+  int32 now_cents = 1;
+  int32 was_cents = 2;
+
+  // AH's displayed regular unit price (always pre-Bonus in AH API).
+  string ah_unit_desc = 3;
+  int32 ah_unit_price_cents = 4;
+  string ah_unit_price_formatted = 5;
+
+  // Verified / normalized unit prices computed from pack/drained quantity.
+  UnitBasis unit_basis = 6;
+  double regular_unit_price_eur = 7;
+  double promo_unit_price_eur = 8;
+  bool unit_price_quarantined = 9;
+  string unit_price_quarantine_reason = 10;
+
+  Discount discount = 11;
+}
+
+message PackInfo {
+  string sales_unit_size = 1;
+  string contents_statement = 2;
+  string drained_weight_raw = 3;
+  string serving_size_raw = 4;
+  string servings_per_package_raw = 5;
+
+  // Parsed physical quantities.
+  int32 multipack_count = 6;
+  double net_quantity = 7;     // in base unit (kg, L, pieces, washes, rolls, m)
+  double drained_quantity = 8; // in kg when drained_weight_raw is present
+  UnitBasis unit_basis = 9;
+  bool is_approximate_weight = 10; // "ca. 500 g"
+}
+
+message Availability {
+  bool is_orderable = 1;
+  bool is_visible = 2;
+  bool is_deactivated = 3;
+  AvailabilityStatus online_status = 4;
+  AvailabilityStatus offline_status = 5;
+  string availability_label = 6; // e.g. "Alleen in de winkel", "Leverbaar vanaf 07-12"
+  ChannelState channel_state = 7;
+}
+
+message Nutrient {
+  string type = 1;
+  string name = 2;
+  string value = 3;
+  string daily_value = 4;
+}
+
+message NutritionBlock {
+  string basis_quantity = 1;
+  string basis_description = 2;
+  string serving_size = 3;
+  string serving_size_description = 4;
+  string preparation_state = 5;
+  string daily_value_reference = 6;
+  repeated Nutrient nutrients = 7;
+}
+
+message TradeItem {
+  string gtin = 1;
+  string gln = 2;
+  string ingredients_statement = 3;
+  string nonfood_ingredients = 4;
+  repeated string allergens_list = 5;
+  repeated string allergens_contains = 6;
+  repeated string allergens_may_contain = 7;
+  repeated string allergens_free_from = 8;
+  string storage_instructions = 9;
+  string storage_lifespan = 10;
+  string origin_provenance = 11;
+  repeated NutritionBlock nutritions = 12;
+}
+
+message ProductSnapshot {
+  int64 sku = 1; // AH webshopId
+  int64 hq_id = 2;
+  string title = 3;
+  string brand = 4;
+  string category = 5;
+  string web_path = 6;
+  ShopType shop_type = 7;
+  string shop_type_raw = 8;
+
+  bool private_label = 9;
+  bool age_check = 10;
+  bool is_sponsored = 11;
+  int32 min_best_before_days = 12;
+
+  string summary = 13;
+  string highlight = 14;
+  repeated string highlights = 15;
+  string additional_info = 16;
+  repeated string icons = 17;
+  repeated TaxonomyNode taxonomies = 18;
+
+  Price price = 19;
+  PackInfo pack = 20;
+  Availability availability = 21;
+  TradeItem trade_item = 22;
+
+  string primary_image_id = 23;
+  string primary_image_url = 24;
+  repeated ImageEntry images = 25;
+}
