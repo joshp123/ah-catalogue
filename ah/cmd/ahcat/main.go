@@ -106,9 +106,12 @@ func main() {
 	case "backfill":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		sources := fs.String("sources", "all", "Comma-separated: all | mealieshopper-prices,mealieshopper-offers,zenodo,checkjebon")
+		sources := fs.String("sources", "all", "Comma-separated: all | mealieshopper-prices,mealieshopper-offers,zenodo,checkjebon,ahprijsindex-full,allesupers")
+		workers := fs.Int("workers", 16, "Concurrent workers for ahprijsindex-full")
+		includeHistorical := fs.Bool("include-historical", false, "Also fetch historical/discontinued SKUs in ahprijsindex-full")
+		maxSKUs := fs.Int("max-skus", 0, "Optional cap on ahprijsindex-full SKUs (0 = all pending)")
 		_ = fs.Parse(args)
-		err = runBackfill(ctx, *dbPath, *sources)
+		err = runBackfill(ctx, *dbPath, *sources, *workers, *includeHistorical, *maxSKUs)
 
 	case "status":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -482,7 +485,7 @@ func runMigrateLegacy(oldDB, dbPath string) error {
 	return nil
 }
 
-func runBackfill(ctx context.Context, dbPath, sourcesArg string) error {
+func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, includeHistorical bool, maxSKUs int) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
@@ -492,7 +495,7 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string) error {
 	runner := backfill.NewRunner(st)
 	var list []string
 	if sourcesArg == "all" {
-		list = []string{"mealieshopper-prices", "mealieshopper-offers", "zenodo", "checkjebon"}
+		list = []string{"mealieshopper-prices", "mealieshopper-offers", "zenodo", "checkjebon", "allesupers", "ahprijsindex-full"}
 	} else {
 		for _, s := range strings.Split(sourcesArg, ",") {
 			if t := strings.TrimSpace(s); t != "" {
@@ -516,6 +519,14 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string) error {
 			}
 		case "checkjebon":
 			if _, err := runner.ImportCheckjebonSnapshots(ctx); err != nil {
+				return err
+			}
+		case "allesupers":
+			if _, err := runner.ImportAllesupersKrimpflatie(ctx); err != nil {
+				return err
+			}
+		case "ahprijsindex-full":
+			if err := runner.ImportAhprijsindexFull(ctx, workers, includeHistorical, maxSKUs); err != nil {
 				return err
 			}
 		default:
@@ -560,6 +571,8 @@ func runStatus(dbPath string) error {
 		"legacy_price_rows":     count(`SELECT COUNT(*) FROM legacy_ah_price_history`),
 		"external_intervals":    count(`SELECT COUNT(*) FROM external_price_intervals`),
 		"external_offers":       count(`SELECT COUNT(*) FROM external_offers`),
+		"external_size_changes": count(`SELECT COUNT(*) FROM external_size_changes`),
+		"ahprijsindex_fetched":  count(`SELECT COUNT(*) FROM ahprijsindex_fetch_log WHERE http_status = 200`),
 	}
 	jb, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(jb))

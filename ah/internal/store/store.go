@@ -249,6 +249,34 @@ CREATE TABLE IF NOT EXISTS external_offers (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_ext_offers_sku ON external_offers (sku, valid_from);
+
+CREATE TABLE IF NOT EXISTS external_size_changes (
+  source TEXT NOT NULL,
+  sku INTEGER NOT NULL,
+  replacement_sku INTEGER NOT NULL DEFAULT 0,
+  changed_date TEXT NOT NULL,
+  old_size TEXT NOT NULL,
+  new_size TEXT NOT NULL,
+  price_at_change_cents INTEGER NOT NULL DEFAULT 0,
+  unit_change_pct REAL NOT NULL DEFAULT 0,
+  detection_method TEXT NOT NULL,
+  title TEXT,
+  brand TEXT,
+  proto_bytes BLOB NOT NULL,
+  PRIMARY KEY (source, sku, changed_date, old_size)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_ext_sc_sku ON external_size_changes (sku, changed_date);
+
+CREATE TABLE IF NOT EXISTS ahprijsindex_fetch_log (
+  sku INTEGER PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  http_status INTEGER NOT NULL,
+  prices_count INTEGER NOT NULL DEFAULT 0,
+  discounts_count INTEGER NOT NULL DEFAULT 0,
+  size_changes_count INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+) STRICT;
 `
 
 type Store struct {
@@ -925,4 +953,294 @@ func nullInt64(v int64) any {
 		return nil
 	}
 	return v
+}
+
+// AhprijsindexResult holds one SKU's parsed ahprijsindex.nl payload for batched transactional writes.
+type AhprijsindexResult struct {
+	SKU         int64
+	HTTPStatus  int
+	Error       string
+	Intervals   []*ahv1.ExternalPriceInterval
+	Offers      []*ahv1.ExternalOffer
+	SizeChanges []*ahv1.ExternalSizeChange
+}
+
+// PendingAhprijsindexSKUs returns SKUs not yet recorded in ahprijsindex_fetch_log.
+// Active SKUs are returned first (ordered by shop_type='AH' first), followed by historical SKUs when includeHistorical is true.
+func (s *Store) PendingAhprijsindexSKUs(includeHistorical bool, limit int) ([]int64, error) {
+	q := `
+		SELECT pc.sku
+		FROM product_current pc
+		LEFT JOIN ahprijsindex_fetch_log l ON l.sku = pc.sku
+		WHERE l.sku IS NULL OR (l.http_status NOT IN (200, 404))
+		ORDER BY CASE WHEN pc.shop_type = 'AH' THEN 0 ELSE 1 END, pc.active DESC, pc.sku ASC
+	`
+	rows, err := s.DB.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int64]bool)
+	var out []int64
+	for rows.Next() {
+		var sku int64
+		if err := rows.Scan(&sku); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		seen[sku] = true
+		out = append(out, sku)
+		if limit > 0 && len(out) >= limit {
+			rows.Close()
+			return out, nil
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !includeHistorical {
+		return out, nil
+	}
+	hRows, err := s.DB.Query(`
+		SELECT DISTINCT e.sku
+		FROM external_price_intervals e
+		LEFT JOIN ahprijsindex_fetch_log l ON l.sku = e.sku
+		WHERE l.sku IS NULL OR (l.http_status NOT IN (200, 404))
+		ORDER BY e.sku ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer hRows.Close()
+	for hRows.Next() {
+		var sku int64
+		if err := hRows.Scan(&sku); err != nil {
+			return nil, err
+		}
+		if seen[sku] {
+			continue
+		}
+		seen[sku] = true
+		out = append(out, sku)
+		if limit > 0 && len(out) >= limit {
+			return out, nil
+		}
+	}
+	return out, hRows.Err()
+}
+
+// RecordAhprijsindexBatch writes a batch of fetched ahprijsindex.nl SKUs (intervals, offers, size changes, fetch log) in one transaction.
+func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	now := UTCNow()
+	stmtLog, err := tx.Prepare(`
+		INSERT INTO ahprijsindex_fetch_log (sku, fetched_at, http_status, prices_count, discounts_count, size_changes_count, error)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(sku) DO UPDATE SET
+			fetched_at=excluded.fetched_at, http_status=excluded.http_status,
+			prices_count=excluded.prices_count, discounts_count=excluded.discounts_count,
+			size_changes_count=excluded.size_changes_count, error=excluded.error
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmtLog.Close()
+
+	stmtDelIv, err := tx.Prepare(`DELETE FROM external_price_intervals WHERE source = 'ahprijsindex_full' AND sku = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmtDelIv.Close()
+
+	stmtInsIv, err := tx.Prepare(`
+		INSERT INTO external_price_intervals (
+			source, sku, valid_from, valid_until, price_cents, pack_size_raw,
+			title, brand, category, may_include_promo, unit_basis, unit_price_eur, observations, proto_bytes
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+		ON CONFLICT(source, sku, valid_from) DO UPDATE SET
+			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
+			pack_size_raw=excluded.pack_size_raw, title=excluded.title, brand=excluded.brand,
+			unit_basis=excluded.unit_basis, unit_price_eur=excluded.unit_price_eur,
+			observations=excluded.observations, proto_bytes=excluded.proto_bytes
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmtInsIv.Close()
+
+	stmtDelOff, err := tx.Prepare(`DELETE FROM external_offers WHERE source = 'ahprijsindex_discounts' AND sku = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmtDelOff.Close()
+
+	stmtInsOff, err := tx.Prepare(`
+		INSERT INTO external_offers (
+			source, offer_key, sku, valid_from, valid_until, price_cents, price_before_cents,
+			promo_label, title, brand, unit_size, proto_bytes
+		) VALUES ('ahprijsindex_discounts', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, offer_key, valid_from) DO UPDATE SET
+			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
+			promo_label=excluded.promo_label, unit_size=excluded.unit_size, proto_bytes=excluded.proto_bytes
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmtInsOff.Close()
+
+	stmtDelSC, err := tx.Prepare(`DELETE FROM external_size_changes WHERE source = 'ahprijsindex_full' AND sku = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmtDelSC.Close()
+
+	stmtInsSC, err := tx.Prepare(`
+		INSERT INTO external_size_changes (
+			source, sku, replacement_sku, changed_date, old_size, new_size,
+			price_at_change_cents, unit_change_pct, detection_method, title, brand, proto_bytes
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
+			new_size=excluded.new_size, price_at_change_cents=excluded.price_at_change_cents,
+			proto_bytes=excluded.proto_bytes
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmtInsSC.Close()
+
+	for _, r := range batch {
+		if _, err = stmtLog.Exec(r.SKU, now, r.HTTPStatus, len(r.Intervals), len(r.Offers), len(r.SizeChanges), nullStr(r.Error)); err != nil {
+			return err
+		}
+		if r.HTTPStatus != 200 {
+			continue
+		}
+		if _, err = stmtDelIv.Exec(r.SKU); err != nil {
+			return err
+		}
+		for _, iv := range r.Intervals {
+			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(iv)
+			if mErr != nil {
+				err = mErr
+				return err
+			}
+			var basis any
+			if iv.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED {
+				basis = strings.TrimPrefix(iv.UnitBasis.String(), "UNIT_BASIS_")
+			}
+			var up any
+			if iv.UnitPriceEur > 0 {
+				up = iv.UnitPriceEur
+			}
+			if _, err = stmtInsIv.Exec(
+				iv.Sku, iv.ValidFrom, iv.ValidUntil, iv.PriceCents, nullStr(iv.PackSizeRaw),
+				nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), basis, up, iv.Observations, pb,
+			); err != nil {
+				return err
+			}
+		}
+		if _, err = stmtDelOff.Exec(r.SKU); err != nil {
+			return err
+		}
+		for _, of := range r.Offers {
+			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(of)
+			if mErr != nil {
+				err = mErr
+				return err
+			}
+			if _, err = stmtInsOff.Exec(
+				of.OfferKey, of.Sku, of.ValidFrom, of.ValidUntil, of.PriceCents, of.PriceBeforeCents,
+				nullStr(of.PromoLabel), nullStr(of.Title), nullStr(of.Brand), nullStr(of.UnitSize), pb,
+			); err != nil {
+				return err
+			}
+		}
+		if _, err = stmtDelSC.Exec(r.SKU); err != nil {
+			return err
+		}
+		for _, sc := range r.SizeChanges {
+			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(sc)
+			if mErr != nil {
+				err = mErr
+				return err
+			}
+			if _, err = stmtInsSC.Exec(
+				sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
+				sc.PriceAtChangeCents, sc.UnitChangePct, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+			); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
+}
+
+// ReplaceExternalSizeChanges atomically replaces all size-change rows for one external source.
+func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.ExternalSizeChange, filesProcessed int, detail string) (int, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	started := UTCNow()
+	if _, err = tx.Exec(`DELETE FROM external_size_changes WHERE source = ?`, source); err != nil {
+		return 0, err
+	}
+	stmt, err := tx.Prepare(`
+		INSERT INTO external_size_changes (
+			source, sku, replacement_sku, changed_date, old_size, new_size,
+			price_at_change_cents, unit_change_pct, detection_method, title, brand, proto_bytes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
+			replacement_sku=excluded.replacement_sku, new_size=excluded.new_size,
+			price_at_change_cents=excluded.price_at_change_cents, unit_change_pct=excluded.unit_change_pct,
+			detection_method=excluded.detection_method, title=excluded.title, brand=excluded.brand,
+			proto_bytes=excluded.proto_bytes
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+
+	inserted := 0
+	for _, sc := range changes {
+		pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(sc)
+		if mErr != nil {
+			err = mErr
+			return 0, err
+		}
+		if _, err = stmt.Exec(
+			source, sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
+			sc.PriceAtChangeCents, sc.UnitChangePct, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+		); err != nil {
+			return 0, err
+		}
+		inserted++
+	}
+
+	if _, err = tx.Exec(
+		`INSERT INTO external_import_run (source, started_at, finished_at, status, files_processed, rows_inserted, detail) VALUES (?, ?, ?, 'ok', ?, ?, ?)`,
+		source, started, UTCNow(), filesProcessed, inserted, detail,
+	); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
 }

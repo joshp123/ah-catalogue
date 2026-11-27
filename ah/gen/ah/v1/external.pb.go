@@ -30,6 +30,9 @@ const (
 	ExternalSource_EXTERNAL_SOURCE_ZENODO_SUPERMARKETS        ExternalSource = 3
 	ExternalSource_EXTERNAL_SOURCE_CHECKJEBON                 ExternalSource = 4
 	ExternalSource_EXTERNAL_SOURCE_LEGACY_AH_SYNC             ExternalSource = 5
+	ExternalSource_EXTERNAL_SOURCE_AHPRIJSINDEX_FULL          ExternalSource = 6
+	ExternalSource_EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS     ExternalSource = 7
+	ExternalSource_EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE     ExternalSource = 8
 )
 
 // Enum value maps for ExternalSource.
@@ -41,6 +44,9 @@ var (
 		3: "EXTERNAL_SOURCE_ZENODO_SUPERMARKETS",
 		4: "EXTERNAL_SOURCE_CHECKJEBON",
 		5: "EXTERNAL_SOURCE_LEGACY_AH_SYNC",
+		6: "EXTERNAL_SOURCE_AHPRIJSINDEX_FULL",
+		7: "EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS",
+		8: "EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE",
 	}
 	ExternalSource_value = map[string]int32{
 		"EXTERNAL_SOURCE_UNSPECIFIED":                0,
@@ -49,6 +55,9 @@ var (
 		"EXTERNAL_SOURCE_ZENODO_SUPERMARKETS":        3,
 		"EXTERNAL_SOURCE_CHECKJEBON":                 4,
 		"EXTERNAL_SOURCE_LEGACY_AH_SYNC":             5,
+		"EXTERNAL_SOURCE_AHPRIJSINDEX_FULL":          6,
+		"EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS":     7,
+		"EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE":     8,
 	}
 )
 
@@ -95,6 +104,7 @@ type ExternalPriceInterval struct {
 	UnitBasis       UnitBasis              `protobuf:"varint,11,opt,name=unit_basis,json=unitBasis,proto3,enum=ah.v1.UnitBasis" json:"unit_basis,omitempty"`
 	UnitPriceEur    float64                `protobuf:"fixed64,12,opt,name=unit_price_eur,json=unitPriceEur,proto3" json:"unit_price_eur,omitempty"`
 	Observations    int32                  `protobuf:"varint,13,opt,name=observations,proto3" json:"observations,omitempty"` // Number of raw daily/weekly points collapsed into this interval
+	IsInterpolated  bool                   `protobuf:"varint,14,opt,name=is_interpolated,json=isInterpolated,proto3" json:"is_interpolated,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -220,11 +230,18 @@ func (x *ExternalPriceInterval) GetObservations() int32 {
 	return 0
 }
 
-// Historical promotional offer from an external source (e.g. MealieShopper 2008-2026 folder archive).
+func (x *ExternalPriceInterval) GetIsInterpolated() bool {
+	if x != nil {
+		return x.IsInterpolated
+	}
+	return false
+}
+
+// Historical promotional offer from an external source.
 type ExternalOffer struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Source           ExternalSource         `protobuf:"varint,1,opt,name=source,proto3,enum=ah.v1.ExternalSource" json:"source,omitempty"`
-	OfferKey         string                 `protobuf:"bytes,2,opt,name=offer_key,json=offerKey,proto3" json:"offer_key,omitempty"` // Source-specific ID (e.g. "folder:..." or numeric SKU)
+	OfferKey         string                 `protobuf:"bytes,2,opt,name=offer_key,json=offerKey,proto3" json:"offer_key,omitempty"` // Source-specific ID (e.g. "folder:..." or "<sku>:<range>")
 	Sku              int64                  `protobuf:"varint,3,opt,name=sku,proto3" json:"sku,omitempty"`                          // 0 when folder-only / unlinked to a numeric AH SKU
 	ValidFrom        string                 `protobuf:"bytes,4,opt,name=valid_from,json=validFrom,proto3" json:"valid_from,omitempty"`
 	ValidUntil       string                 `protobuf:"bytes,5,opt,name=valid_until,json=validUntil,proto3" json:"valid_until,omitempty"`
@@ -234,6 +251,7 @@ type ExternalOffer struct {
 	Title            string                 `protobuf:"bytes,9,opt,name=title,proto3" json:"title,omitempty"`
 	Brand            string                 `protobuf:"bytes,10,opt,name=brand,proto3" json:"brand,omitempty"`
 	UnitSize         string                 `protobuf:"bytes,11,opt,name=unit_size,json=unitSize,proto3" json:"unit_size,omitempty"`
+	TieredOffer      []string               `protobuf:"bytes,12,rep,name=tiered_offer,json=tieredOffer,proto3" json:"tiered_offer,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -345,11 +363,143 @@ func (x *ExternalOffer) GetUnitSize() string {
 	return ""
 }
 
+func (x *ExternalOffer) GetTieredOffer() []string {
+	if x != nil {
+		return x.TieredOffer
+	}
+	return nil
+}
+
+// Dated pack-size / shrinkflation event for one SKU (or confirmed SKU replacement).
+type ExternalSizeChange struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Source             ExternalSource         `protobuf:"varint,1,opt,name=source,proto3,enum=ah.v1.ExternalSource" json:"source,omitempty"`
+	Sku                int64                  `protobuf:"varint,2,opt,name=sku,proto3" json:"sku,omitempty"`
+	ReplacementSku     int64                  `protobuf:"varint,3,opt,name=replacement_sku,json=replacementSku,proto3" json:"replacement_sku,omitempty"` // Non-zero for SKU-swap shrinkflation
+	ChangedDate        string                 `protobuf:"bytes,4,opt,name=changed_date,json=changedDate,proto3" json:"changed_date,omitempty"`           // YYYY-MM-DD (Monday of ISO week when week-level)
+	OldSize            string                 `protobuf:"bytes,5,opt,name=old_size,json=oldSize,proto3" json:"old_size,omitempty"`
+	NewSize            string                 `protobuf:"bytes,6,opt,name=new_size,json=newSize,proto3" json:"new_size,omitempty"`
+	PriceAtChangeCents int32                  `protobuf:"varint,7,opt,name=price_at_change_cents,json=priceAtChangeCents,proto3" json:"price_at_change_cents,omitempty"`
+	UnitChangePct      float64                `protobuf:"fixed64,8,opt,name=unit_change_pct,json=unitChangePct,proto3" json:"unit_change_pct,omitempty"`
+	DetectionMethod    string                 `protobuf:"bytes,9,opt,name=detection_method,json=detectionMethod,proto3" json:"detection_method,omitempty"` // e.g. "size_history", "within_sku", "sku_swap"
+	Title              string                 `protobuf:"bytes,10,opt,name=title,proto3" json:"title,omitempty"`
+	Brand              string                 `protobuf:"bytes,11,opt,name=brand,proto3" json:"brand,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ExternalSizeChange) Reset() {
+	*x = ExternalSizeChange{}
+	mi := &file_ah_v1_external_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExternalSizeChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExternalSizeChange) ProtoMessage() {}
+
+func (x *ExternalSizeChange) ProtoReflect() protoreflect.Message {
+	mi := &file_ah_v1_external_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExternalSizeChange.ProtoReflect.Descriptor instead.
+func (*ExternalSizeChange) Descriptor() ([]byte, []int) {
+	return file_ah_v1_external_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ExternalSizeChange) GetSource() ExternalSource {
+	if x != nil {
+		return x.Source
+	}
+	return ExternalSource_EXTERNAL_SOURCE_UNSPECIFIED
+}
+
+func (x *ExternalSizeChange) GetSku() int64 {
+	if x != nil {
+		return x.Sku
+	}
+	return 0
+}
+
+func (x *ExternalSizeChange) GetReplacementSku() int64 {
+	if x != nil {
+		return x.ReplacementSku
+	}
+	return 0
+}
+
+func (x *ExternalSizeChange) GetChangedDate() string {
+	if x != nil {
+		return x.ChangedDate
+	}
+	return ""
+}
+
+func (x *ExternalSizeChange) GetOldSize() string {
+	if x != nil {
+		return x.OldSize
+	}
+	return ""
+}
+
+func (x *ExternalSizeChange) GetNewSize() string {
+	if x != nil {
+		return x.NewSize
+	}
+	return ""
+}
+
+func (x *ExternalSizeChange) GetPriceAtChangeCents() int32 {
+	if x != nil {
+		return x.PriceAtChangeCents
+	}
+	return 0
+}
+
+func (x *ExternalSizeChange) GetUnitChangePct() float64 {
+	if x != nil {
+		return x.UnitChangePct
+	}
+	return 0
+}
+
+func (x *ExternalSizeChange) GetDetectionMethod() string {
+	if x != nil {
+		return x.DetectionMethod
+	}
+	return ""
+}
+
+func (x *ExternalSizeChange) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ExternalSizeChange) GetBrand() string {
+	if x != nil {
+		return x.Brand
+	}
+	return ""
+}
+
 var File_ah_v1_external_proto protoreflect.FileDescriptor
 
 const file_ah_v1_external_proto_rawDesc = "" +
 	"\n" +
-	"\x14ah/v1/external.proto\x12\x05ah.v1\x1a\x13ah/v1/catalog.proto\"\xcc\x03\n" +
+	"\x14ah/v1/external.proto\x12\x05ah.v1\x1a\x13ah/v1/catalog.proto\"\xf5\x03\n" +
 	"\x15ExternalPriceInterval\x12-\n" +
 	"\x06source\x18\x01 \x01(\x0e2\x15.ah.v1.ExternalSourceR\x06source\x12\x10\n" +
 	"\x03sku\x18\x02 \x01(\x03R\x03sku\x12\x1d\n" +
@@ -368,7 +518,8 @@ const file_ah_v1_external_proto_rawDesc = "" +
 	"\n" +
 	"unit_basis\x18\v \x01(\x0e2\x10.ah.v1.UnitBasisR\tunitBasis\x12$\n" +
 	"\x0eunit_price_eur\x18\f \x01(\x01R\funitPriceEur\x12\"\n" +
-	"\fobservations\x18\r \x01(\x05R\fobservations\"\xe6\x02\n" +
+	"\fobservations\x18\r \x01(\x05R\fobservations\x12'\n" +
+	"\x0fis_interpolated\x18\x0e \x01(\bR\x0eisInterpolated\"\x89\x03\n" +
 	"\rExternalOffer\x12-\n" +
 	"\x06source\x18\x01 \x01(\x0e2\x15.ah.v1.ExternalSourceR\x06source\x12\x1b\n" +
 	"\toffer_key\x18\x02 \x01(\tR\bofferKey\x12\x10\n" +
@@ -385,14 +536,31 @@ const file_ah_v1_external_proto_rawDesc = "" +
 	"\x05title\x18\t \x01(\tR\x05title\x12\x14\n" +
 	"\x05brand\x18\n" +
 	" \x01(\tR\x05brand\x12\x1b\n" +
-	"\tunit_size\x18\v \x01(\tR\bunitSize*\xf8\x01\n" +
+	"\tunit_size\x18\v \x01(\tR\bunitSize\x12!\n" +
+	"\ftiered_offer\x18\f \x03(\tR\vtieredOffer\"\x89\x03\n" +
+	"\x12ExternalSizeChange\x12-\n" +
+	"\x06source\x18\x01 \x01(\x0e2\x15.ah.v1.ExternalSourceR\x06source\x12\x10\n" +
+	"\x03sku\x18\x02 \x01(\x03R\x03sku\x12'\n" +
+	"\x0freplacement_sku\x18\x03 \x01(\x03R\x0ereplacementSku\x12!\n" +
+	"\fchanged_date\x18\x04 \x01(\tR\vchangedDate\x12\x19\n" +
+	"\bold_size\x18\x05 \x01(\tR\aoldSize\x12\x19\n" +
+	"\bnew_size\x18\x06 \x01(\tR\anewSize\x121\n" +
+	"\x15price_at_change_cents\x18\a \x01(\x05R\x12priceAtChangeCents\x12&\n" +
+	"\x0funit_change_pct\x18\b \x01(\x01R\runitChangePct\x12)\n" +
+	"\x10detection_method\x18\t \x01(\tR\x0fdetectionMethod\x12\x14\n" +
+	"\x05title\x18\n" +
+	" \x01(\tR\x05title\x12\x14\n" +
+	"\x05brand\x18\v \x01(\tR\x05brand*\xf7\x02\n" +
 	"\x0eExternalSource\x12\x1f\n" +
 	"\x1bEXTERNAL_SOURCE_UNSPECIFIED\x10\x00\x12.\n" +
 	"*EXTERNAL_SOURCE_MEALIESHOPPER_AHPRIJSINDEX\x10\x01\x12(\n" +
 	"$EXTERNAL_SOURCE_MEALIESHOPPER_OFFERS\x10\x02\x12'\n" +
 	"#EXTERNAL_SOURCE_ZENODO_SUPERMARKETS\x10\x03\x12\x1e\n" +
 	"\x1aEXTERNAL_SOURCE_CHECKJEBON\x10\x04\x12\"\n" +
-	"\x1eEXTERNAL_SOURCE_LEGACY_AH_SYNC\x10\x05B\x83\x01\n" +
+	"\x1eEXTERNAL_SOURCE_LEGACY_AH_SYNC\x10\x05\x12%\n" +
+	"!EXTERNAL_SOURCE_AHPRIJSINDEX_FULL\x10\x06\x12*\n" +
+	"&EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS\x10\a\x12*\n" +
+	"&EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE\x10\bB\x83\x01\n" +
 	"\tcom.ah.v1B\rExternalProtoP\x01Z2github.com/joshp123/ah-catalogue/ah/gen/ah/v1;ahv1\xa2\x02\x03AXX\xaa\x02\x05Ah.V1\xca\x02\x05Ah\\V1\xe2\x02\x11Ah\\V1\\GPBMetadata\xea\x02\x06Ah::V1b\x06proto3"
 
 var (
@@ -408,22 +576,24 @@ func file_ah_v1_external_proto_rawDescGZIP() []byte {
 }
 
 var file_ah_v1_external_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ah_v1_external_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_ah_v1_external_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_ah_v1_external_proto_goTypes = []any{
 	(ExternalSource)(0),           // 0: ah.v1.ExternalSource
 	(*ExternalPriceInterval)(nil), // 1: ah.v1.ExternalPriceInterval
 	(*ExternalOffer)(nil),         // 2: ah.v1.ExternalOffer
-	(UnitBasis)(0),                // 3: ah.v1.UnitBasis
+	(*ExternalSizeChange)(nil),    // 3: ah.v1.ExternalSizeChange
+	(UnitBasis)(0),                // 4: ah.v1.UnitBasis
 }
 var file_ah_v1_external_proto_depIdxs = []int32{
 	0, // 0: ah.v1.ExternalPriceInterval.source:type_name -> ah.v1.ExternalSource
-	3, // 1: ah.v1.ExternalPriceInterval.unit_basis:type_name -> ah.v1.UnitBasis
+	4, // 1: ah.v1.ExternalPriceInterval.unit_basis:type_name -> ah.v1.UnitBasis
 	0, // 2: ah.v1.ExternalOffer.source:type_name -> ah.v1.ExternalSource
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0, // 3: ah.v1.ExternalSizeChange.source:type_name -> ah.v1.ExternalSource
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_ah_v1_external_proto_init() }
@@ -438,7 +608,7 @@ func file_ah_v1_external_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ah_v1_external_proto_rawDesc), len(file_ah_v1_external_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

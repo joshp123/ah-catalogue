@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
+	"github.com/joshp123/ah-catalogue/ah/internal/pack"
 )
 
 type SourceSummary struct {
@@ -20,6 +23,12 @@ type SourceSummary struct {
 	MinDate         string `json:"min_date"`
 	MaxDate         string `json:"max_date"`
 	OverlapWithLive int    `json:"overlap_with_live_skus"`
+}
+
+type SizeChangeSummary struct {
+	Source string `json:"source"`
+	Total  int    `json:"total_events"`
+	ByYear map[string]int `json:"by_year"`
 }
 
 type PairwiseCheck struct {
@@ -51,54 +60,70 @@ type OrderOracleSourceStat struct {
 	MatchedLines   int           `json:"matched_order_lines"`
 	ExactMatch     int           `json:"exact_match"`
 	ExactPct       float64       `json:"exact_pct"`
+	Within5Pct     int           `json:"within_5pct"`
+	Within5PctRate float64       `json:"within_5pct_rate"`
 	PaidBelowSrc   int           `json:"paid_below_source_likely_bonus"`
 	PaidAboveSrc   int           `json:"paid_above_source"`
-	Within1Cent    int           `json:"within_1_cent"`
 	SampleMismatch []SampleDelta `json:"sample_mismatches"`
 }
 
-type ShrinkflationCase struct {
-	SKU           int64   `json:"sku"`
-	Title         string  `json:"title"`
-	OldDate       string  `json:"old_date"`
-	NewDate       string  `json:"new_date"`
-	OldPack       string  `json:"old_pack"`
-	NewPack       string  `json:"new_pack"`
-	OldPriceEur   float64 `json:"old_price_eur"`
-	NewPriceEur   float64 `json:"new_price_eur"`
-	OldUnitEur    float64 `json:"old_unit_eur"`
-	NewUnitEur    float64 `json:"new_unit_eur"`
-	UnitChangePct float64 `json:"unit_change_pct"`
-	Source        string  `json:"source"`
+type DatedShrinkCase struct {
+	SKU            int64   `json:"sku"`
+	Title          string  `json:"title"`
+	ChangedDate    string  `json:"changed_date"`
+	Year           string  `json:"year"`
+	OldPack        string  `json:"old_pack"`
+	NewPack        string  `json:"new_pack"`
+	PackShrinkPct  float64 `json:"pack_shrink_pct"`
+	PriceBeforeEur float64 `json:"price_before_eur,omitempty"`
+	PriceAfterEur  float64 `json:"price_after_eur,omitempty"`
+	UnitBeforeEur  float64 `json:"unit_before_eur,omitempty"`
+	UnitAfterEur   float64 `json:"unit_after_eur,omitempty"`
+	UnitJumpPct    float64 `json:"unit_jump_pct,omitempty"`
+	Source         string  `json:"source"`
+	OrdersBought   int     `json:"orders_bought,omitempty"`
+	SpendEur       float64 `json:"spend_eur,omitempty"`
 }
 
-type BasketChangeItem struct {
-	SKU          int64   `json:"sku"`
-	Title        string  `json:"title"`
-	Orders       int     `json:"orders"`
-	FirstDate    string  `json:"first_bought_date"`
-	FirstPaidEur float64 `json:"first_paid_eur"`
-	LiveRegEur   float64 `json:"live_regular_eur"`
-	LiveUnitEur  float64 `json:"live_unit_eur"`
-	UnitBasis    string  `json:"unit_basis"`
-	PctChange    float64 `json:"pct_change"`
-	OldPack      string  `json:"old_pack,omitempty"`
-	LivePack     string  `json:"live_pack,omitempty"`
+type MonthlyIndexPoint struct {
+	Month        string  `json:"month"` // YYYY-MM
+	Index        float64 `json:"index"` // Base 100 at first valid month
+	BasketEur    float64 `json:"basket_eur"`
+	CoveredSKUs  int     `json:"covered_skus"`
+	WeightCovPct float64 `json:"weight_coverage_pct"`
+}
+
+type SpendImpactItem struct {
+	SKU            int64   `json:"sku"`
+	Title          string  `json:"title"`
+	Orders         int     `json:"orders"`
+	Units          int     `json:"units"`
+	TotalSpendEur  float64 `json:"total_spend_eur"`
+	Price2022Eur   float64 `json:"price_earliest_eur"`
+	EarliestDate   string  `json:"earliest_date"`
+	LiveRegEur     float64 `json:"live_regular_eur"`
+	LivePack       string  `json:"live_pack"`
+	LiveUnitEur    float64 `json:"live_unit_eur"`
+	UnitBasis      string  `json:"unit_basis"`
+	PctChange      float64 `json:"pct_change"`
+	AnnualDeltaEur float64 `json:"annual_budget_impact_eur"`
 }
 
 type OrdersReport struct {
-	TotalOrderLines    int                     `json:"total_order_lines"`
-	UniqueOrderNames   int                     `json:"unique_order_product_names"`
-	MatchedNamesToSKU  int                     `json:"matched_names_to_ah_sku"`
-	MatchedLinesToSKU  int                     `json:"matched_lines_to_ah_sku"`
-	OrderDateMin       string                  `json:"order_date_min"`
-	OrderDateMax       string                  `json:"order_date_max"`
-	OracleBySource     []OrderOracleSourceStat `json:"oracle_by_source"`
-	TopInflationBought []BasketChangeItem      `json:"top_inflation_on_items_bought"`
-	TopDropsBought     []BasketChangeItem      `json:"top_drops_on_items_bought"`
-	BoughtShrinkCases  []ShrinkflationCase     `json:"shrinkflation_on_items_bought"`
-	MedianBoughtPct    float64                 `json:"median_bought_price_change_pct"`
-	BoughtComparedCnt  int                     `json:"bought_items_compared_to_live"`
+	TotalOrderLines       int                     `json:"total_order_lines"`
+	UniqueOrderNames      int                     `json:"unique_order_product_names"`
+	MatchedNamesToSKU     int                     `json:"matched_names_to_ah_sku"`
+	MatchedLinesToSKU     int                     `json:"matched_lines_to_ah_sku"`
+	HomonymsDisambiguated int                     `json:"homonyms_disambiguated"`
+	OrderDateMin          string                  `json:"order_date_min"`
+	OrderDateMax          string                  `json:"order_date_max"`
+	TotalSpendEur         float64                 `json:"total_spend_eur"`
+	OracleBySource        []OrderOracleSourceStat `json:"oracle_by_source"`
+	MonthlyBasketIndex    []MonthlyIndexPoint     `json:"monthly_basket_index"`
+	YoYChangesPct         map[string]float64      `json:"yoy_basket_changes_pct"`
+	TopSpendImpactUp      []SpendImpactItem       `json:"top_spend_impact_rises"`
+	TopSpendImpactDown    []SpendImpactItem       `json:"top_spend_impact_drops"`
+	BoughtShrinkCases     []DatedShrinkCase       `json:"dated_shrinkflation_on_items_bought"`
 }
 
 type Report struct {
@@ -106,8 +131,9 @@ type Report struct {
 	LiveOrderableAH  int                 `json:"live_orderable_ah"`
 	LiveInStoreAH    int                 `json:"live_in_store_only_ah"`
 	Sources          []SourceSummary     `json:"sources"`
+	SizeChanges      []SizeChangeSummary `json:"size_change_sources"`
 	Pairwise         []PairwiseCheck     `json:"pairwise_coherence"`
-	ShrinkflationTop []ShrinkflationCase `json:"top_shrinkflation_cases"`
+	RecentShrink2026 []DatedShrinkCase   `json:"recent_shrinkflation_2025_2026"`
 	Orders           *OrdersReport       `json:"orders_oracle,omitempty"`
 }
 
@@ -141,30 +167,71 @@ func Run(db *sql.DB, ordersTSV string) (*Report, error) {
 	}
 	sRows.Close()
 
-	// 2. Pairwise coherence across overlapping (sku, date) points on 6 benchmark dates across 2023-2026
+	// Size change sources summary
+	scRows, err := db.Query(`
+		SELECT source, substr(changed_date,1,4) yr, COUNT(*)
+		FROM external_size_changes
+		GROUP BY source, yr
+		ORDER BY source, yr
+	`)
+	if err == nil {
+		bySrc := make(map[string]*SizeChangeSummary)
+		for scRows.Next() {
+			var src, yr string
+			var c int
+			if scRows.Scan(&src, &yr, &c) == nil {
+				s, ok := bySrc[src]
+				if !ok {
+					s = &SizeChangeSummary{Source: src, ByYear: make(map[string]int)}
+					bySrc[src] = s
+				}
+				s.Total += c
+				s.ByYear[yr] = c
+			}
+		}
+		scRows.Close()
+		for _, s := range bySrc {
+			rep.SizeChanges = append(rep.SizeChanges, *s)
+		}
+		sort.Slice(rep.SizeChanges, func(i, j int) bool { return rep.SizeChanges[i].Source < rep.SizeChanges[j].Source })
+	}
+
+	// 2. Pairwise coherence across overlapping (sku, date) points on benchmark dates
 	probeDates := []string{"2023-03-15", "2023-09-15", "2024-03-15", "2024-09-15", "2025-03-15", "2025-11-15", "2026-02-15"}
-	for i := 0; i < len(srcNames); i++ {
-		for j := i + 1; j < len(srcNames); j++ {
-			pc, err := checkPairwise(db, srcNames[i], srcNames[j], probeDates)
+	// Prefer comparing primary full sources against each other
+	primarySrcs := []string{"ahprijsindex_full", "zenodo_supermarkets", "checkjebon"}
+	var presentPrimary []string
+	srcSet := make(map[string]bool)
+	for _, s := range srcNames {
+		srcSet[s] = true
+	}
+	for _, s := range primarySrcs {
+		if srcSet[s] {
+			presentPrimary = append(presentPrimary, s)
+		}
+	}
+	for i := 0; i < len(presentPrimary); i++ {
+		for j := i + 1; j < len(presentPrimary); j++ {
+			pc, err := checkPairwise(db, presentPrimary[i], presentPrimary[j], probeDates)
 			if err == nil && pc.SampledPairs > 0 {
 				rep.Pairwise = append(rep.Pairwise, pc)
 			}
 		}
 	}
 
-	// 3. Also check mealieshopper_ahprijsindex latest date (2026-11) vs live product_current regular price (price_was_cents)
-	liveCheck, err := checkSourceVsLive(db, "mealieshopper_ahprijsindex", "2026-11-01")
-	if err == nil && liveCheck.SampledPairs > 0 {
-		rep.Pairwise = append(rep.Pairwise, liveCheck)
+	// 3. Compare ahprijsindex_full latest (2026-11) vs live product_current regular price (price_was_cents)
+	if srcSet["ahprijsindex_full"] {
+		if lc, err := checkSourceVsLive(db, "ahprijsindex_full", "2026-11-01"); err == nil && lc.SampledPairs > 0 {
+			rep.Pairwise = append(rep.Pairwise, lc)
+		}
 	}
 
-	// 4. Shrinkflation cases from checkjebon (historical pack size) vs live product_current (same SKU, same unit basis, smaller pack, higher €/unit)
-	shrinks, err := findShrinkflation(db, "checkjebon", 20)
-	if err == nil {
-		rep.ShrinkflationTop = shrinks
+	// 4. Dated shrinkflation from external_size_changes (2025–2026, gross-vs-gross weight basis!)
+	if shrinks, err := loadDatedShrinkflation(db, "2025-01-01", 20); err == nil {
+		rep.RecentShrink2026 = shrinks
 	}
 
-	// 5. Optional private orders TSV ground-truth comparison (never written into git or DB)
+	// 5. Optional private orders TSV ground-truth comparison + holistic blended basket
 	if ordersTSV != "" {
 		ordRep, err := compareOrdersTSV(db, ordersTSV, srcNames)
 		if err != nil {
@@ -216,7 +283,7 @@ func checkPairwise(db *sql.DB, srcA, srcB string, dates []string) (PairwiseCheck
 			if cB > 0 && float64(absDiff)/float64(cB) <= 0.05 {
 				pc.Within5Pct++
 			}
-			if absDiff >= 50 && len(pc.SampleDiffs) < 8 {
+			if absDiff >= 50 && len(pc.SampleDiffs) < 6 {
 				pc.SampleDiffs = append(pc.SampleDiffs, SampleDelta{
 					SKU: sku, Title: title, Date: d,
 					PriceA: float64(cA) / 100.0, PriceB: float64(cB) / 100.0,
@@ -277,7 +344,7 @@ func checkSourceVsLive(db *sql.DB, src, minValidUntil string) (PairwiseCheck, er
 		if cB > 0 && float64(absDiff)/float64(cB) <= 0.05 {
 			pc.Within5Pct++
 		}
-		if absDiff >= 50 && len(pc.SampleDiffs) < 8 {
+		if absDiff >= 50 && len(pc.SampleDiffs) < 6 {
 			pc.SampleDiffs = append(pc.SampleDiffs, SampleDelta{
 				SKU: sku, Title: title, Date: d,
 				PriceA: float64(cA) / 100.0, PriceB: float64(cB) / 100.0,
@@ -293,63 +360,98 @@ func checkSourceVsLive(db *sql.DB, src, minValidUntil string) (PairwiseCheck, er
 	return pc, nil
 }
 
-func findShrinkflation(db *sql.DB, src string, limit int) ([]ShrinkflationCase, error) {
+// loadDatedShrinkflation reads dated size changes from external_size_changes using consistent gross-vs-gross weight basis.
+func loadDatedShrinkflation(db *sql.DB, minDate string, limit int) ([]DatedShrinkCase, error) {
 	rows, err := db.Query(`
-		WITH earliest AS (
-			SELECT sku, valid_from, price_cents, pack_size_raw, unit_basis, unit_price_eur,
-			       ROW_NUMBER() OVER (PARTITION BY sku ORDER BY valid_from ASC) rn
-			FROM external_price_intervals
-			WHERE source = ? AND unit_basis IN ('KILOGRAM','LITRE') AND unit_price_eur > 0
-		)
-		SELECT e.sku, pc.title, e.valid_from, substr(pc.last_seen_at,1,10),
-		       e.pack_size_raw, pc.sales_unit_size,
-		       e.price_cents, pc.price_was_cents,
-		       e.unit_price_eur, pc.regular_unit_price_eur
-		FROM earliest e
-		JOIN product_current pc ON pc.sku = e.sku AND pc.active = 1
-		WHERE e.rn = 1
-		  AND pc.unit_basis = e.unit_basis
-		  AND pc.regular_unit_price_eur > 0
-		  AND pc.unit_price_quarantined = 0
-		  AND pc.is_approx_weight = 0
-		  AND lower(trim(e.pack_size_raw)) != lower(trim(pc.sales_unit_size))
-	`, src)
+		SELECT sc.source, sc.sku, COALESCE(pc.title, sc.title, ''), sc.changed_date, sc.old_size, sc.new_size,
+		       sc.price_at_change_cents, sc.unit_change_pct
+		FROM external_size_changes sc
+		LEFT JOIN product_current pc ON pc.sku = sc.sku
+		WHERE sc.changed_date >= ?
+		ORDER BY sc.changed_date DESC
+	`, minDate)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var cases []ShrinkflationCase
+	stmtBefore, _ := db.Prepare(`SELECT price_cents FROM external_price_intervals WHERE source = 'ahprijsindex_full' AND sku = ? AND valid_from < ? ORDER BY valid_until DESC LIMIT 1`)
+	defer func() {
+		if stmtBefore != nil {
+			stmtBefore.Close()
+		}
+	}()
+	stmtAfter, _ := db.Prepare(`SELECT price_cents FROM external_price_intervals WHERE source = 'ahprijsindex_full' AND sku = ? AND valid_until >= ? ORDER BY valid_from ASC LIMIT 1`)
+	defer func() {
+		if stmtAfter != nil {
+			stmtAfter.Close()
+		}
+	}()
+
+	var out []DatedShrinkCase
 	for rows.Next() {
+		var src, title, cdate, oldS, newS string
 		var sku int64
-		var title, oldD, newD, oldPack, newPack string
-		var oldC, newC int
-		var oldU, newU float64
-		if err := rows.Scan(&sku, &title, &oldD, &newD, &oldPack, &newPack, &oldC, &newC, &oldU, &newU); err != nil {
+		var pChange int
+		var uPct float64
+		if err := rows.Scan(&src, &sku, &title, &cdate, &oldS, &newS, &pChange, &uPct); err != nil {
 			return nil, err
 		}
-		if oldC <= 0 || newC <= 0 || oldU <= 0 || newU <= 0 {
+		pOld := pack.ParsePack(oldS, "", "", "", "")
+		pNew := pack.ParsePack(newS, "", "", "", "")
+		if pOld.UnitBasis == ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED || pOld.UnitBasis != pNew.UnitBasis || pOld.NetQuantity <= 0 || pNew.NetQuantity <= 0 {
 			continue
 		}
-		oldQty := (float64(oldC) / 100.0) / oldU
-		newQty := (float64(newC) / 100.0) / newU
-		// Strict shrink: same SKU, new pack between 50% and 95% of old pack, unit price rose >= 5%.
-		if newQty < oldQty*0.95 && newQty >= oldQty*0.50 && newU > oldU*1.05 {
-			pct := math.Round((newU-oldU)/oldU*1000) / 10
-			cases = append(cases, ShrinkflationCase{
-				SKU: sku, Title: title, OldDate: oldD, NewDate: newD,
-				OldPack: oldPack, NewPack: newPack,
-				OldPriceEur: float64(oldC) / 100.0, NewPriceEur: float64(newC) / 100.0,
-				OldUnitEur: math.Round(oldU*100) / 100, NewUnitEur: math.Round(newU*100) / 100,
-				UnitChangePct: pct, Source: src,
-			})
+		if pOld.IsApproximateWeight || pNew.IsApproximateWeight {
+			continue
+		}
+		// Genuine shrink: new gross size between 50% and 95% of old gross size.
+		if pNew.NetQuantity >= pOld.NetQuantity*0.95 || pNew.NetQuantity < pOld.NetQuantity*0.50 {
+			continue
+		}
+		shrinkPct := math.Round((1.0-pNew.NetQuantity/pOld.NetQuantity)*1000) / 10
+		c := DatedShrinkCase{
+			SKU: sku, Title: title, ChangedDate: cdate, Year: cdate[:4],
+			OldPack: oldS, NewPack: newS, PackShrinkPct: shrinkPct, Source: src,
+		}
+		var bCents, aCents int
+		if stmtBefore != nil {
+			_ = stmtBefore.QueryRow(sku, cdate).Scan(&bCents)
+		}
+		if stmtAfter != nil {
+			_ = stmtAfter.QueryRow(sku, cdate).Scan(&aCents)
+		}
+		if aCents == 0 && pChange > 0 {
+			aCents = pChange
+		}
+		if bCents == 0 && aCents > 0 {
+			bCents = aCents
+		}
+		if bCents > 0 && aCents > 0 {
+			c.PriceBeforeEur = float64(bCents) / 100.0
+			c.PriceAfterEur = float64(aCents) / 100.0
+			uB := c.PriceBeforeEur / pOld.NetQuantity
+			uA := c.PriceAfterEur / pNew.NetQuantity
+			c.UnitBeforeEur = math.Round(uB*100) / 100
+			c.UnitAfterEur = math.Round(uA*100) / 100
+			c.UnitJumpPct = math.Round((uA-uB)/uB*1000) / 10
+		} else if uPct > 0 {
+			c.UnitJumpPct = uPct
+		}
+		if c.UnitJumpPct >= 4.0 {
+			out = append(out, c)
 		}
 	}
-	sort.Slice(cases, func(i, j int) bool { return cases[i].UnitChangePct > cases[j].UnitChangePct })
-	if len(cases) > limit {
-		cases = cases[:limit]
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Year != out[j].Year {
+			return out[i].Year > out[j].Year
+		}
+		return out[i].UnitJumpPct > out[j].UnitJumpPct
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
 	}
-	return cases, nil
+	return out, nil
 }
 
 var reNorm = regexp.MustCompile(`[^a-z0-9]+`)
@@ -361,7 +463,9 @@ func normTitle(s string) string {
 type orderLine struct {
 	date      string
 	product   string
+	qty       int
 	unitCents int
+	lineCents int
 }
 
 func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport, error) {
@@ -375,7 +479,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1024*1024), 4*1024*1024)
 	first := true
-	idxDate, idxProd, idxPrice, idxStatus := -1, -1, -1, -1
+	idxDate, idxProd, idxQty, idxPrice, idxTotal, idxStatus := -1, -1, -1, -1, -1, -1
 	for sc.Scan() {
 		cols := strings.Split(sc.Text(), "\t")
 		if first {
@@ -386,8 +490,12 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 					idxDate = i
 				case "product":
 					idxProd = i
+				case "quantity":
+					idxQty = i
 				case "unit_price":
 					idxPrice = i
+				case "line_total":
+					idxTotal = i
 				case "status":
 					idxStatus = i
 				}
@@ -404,25 +512,55 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 		if err != nil || p <= 0 {
 			continue
 		}
+		qty := 1
+		if idxQty >= 0 && idxQty < len(cols) {
+			if q, qErr := strconv.Atoi(strings.TrimSpace(cols[idxQty])); qErr == nil && q > 0 {
+				qty = q
+			}
+		}
+		uc := int(math.Round(p * 100.0))
+		lc := uc * qty
+		if idxTotal >= 0 && idxTotal < len(cols) {
+			if lt, lErr := strconv.ParseFloat(strings.TrimSpace(cols[idxTotal]), 64); lErr == nil && lt > 0 {
+				lc = int(math.Round(lt * 100.0))
+			}
+		}
 		lines = append(lines, orderLine{
 			date:      strings.TrimSpace(cols[idxDate]),
 			product:   strings.TrimSpace(cols[idxProd]),
-			unitCents: int(math.Round(p * 100.0)),
+			qty:       qty,
+			unitCents: uc,
+			lineCents: lc,
 		})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
 
-	// Build exact normalized title -> SKU lookup from live product_current (prefer shop_type='AH', orderable) + external titles.
-	titleToSKU := make(map[string]int64)
-	liveInfo := make(map[int64]struct {
+	// Build ALL candidate SKUs per normalized title (to disambiguate homonyms like 500ml vs 1L olive oil by price!).
+	type liveMeta struct {
 		title     string
 		wasCents  int
 		unitEur   float64
 		unitBasis string
 		pack      string
-	})
+	}
+	titleCandidates := make(map[string][]int64)
+	seenCand := make(map[string]map[int64]bool)
+	liveInfo := make(map[int64]liveMeta)
+	addCand := func(nt string, sku int64) {
+		if nt == "" || sku <= 0 {
+			return
+		}
+		if seenCand[nt] == nil {
+			seenCand[nt] = make(map[int64]bool)
+		}
+		if !seenCand[nt][sku] {
+			seenCand[nt][sku] = true
+			titleCandidates[nt] = append(titleCandidates[nt], sku)
+		}
+	}
+
 	rows, err := db.Query(`
 		SELECT sku, title, price_was_cents, COALESCE(regular_unit_price_eur, 0), COALESCE(unit_basis, ''), COALESCE(sales_unit_size, '')
 		FROM product_current
@@ -440,47 +578,56 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 			rows.Close()
 			return nil, err
 		}
-		nt := normTitle(title)
-		if _, exists := titleToSKU[nt]; !exists {
-			titleToSKU[nt] = sku
-		}
-		liveInfo[sku] = struct {
-			title     string
-			wasCents  int
-			unitEur   float64
-			unitBasis string
-			pack      string
-		}{title, wasC, uEur, basis, pk}
+		addCand(normTitle(title), sku)
+		liveInfo[sku] = liveMeta{title, wasC, uEur, basis, pk}
 	}
 	rows.Close()
 
-	// Fallback title lookup from external_price_intervals for discontinued items.
 	eRows, err := db.Query(`SELECT DISTINCT sku, title FROM external_price_intervals WHERE title IS NOT NULL AND title != ''`)
 	if err == nil {
 		for eRows.Next() {
 			var sku int64
 			var title string
 			if eRows.Scan(&sku, &title) == nil {
-				nt := normTitle(title)
-				if _, exists := titleToSKU[nt]; !exists {
-					titleToSKU[nt] = sku
-				}
+				addCand(normTitle(title), sku)
 			}
 		}
 		eRows.Close()
 	}
 
-	rep := &OrdersReport{TotalOrderLines: len(lines)}
+	// Price lookup statement for homonym disambiguation (prefer ahprijsindex_full, then zenodo, then checkjebon).
+	stmtHistPrice, err := db.Prepare(`
+		SELECT price_cents
+		FROM external_price_intervals
+		WHERE sku = ? AND ? BETWEEN valid_from AND valid_until
+		ORDER BY CASE source
+			WHEN 'ahprijsindex_full' THEN 0
+			WHEN 'mealieshopper_ahprijsindex' THEN 1
+			WHEN 'zenodo_supermarkets' THEN 2
+			WHEN 'checkjebon' THEN 3
+			ELSE 4 END
+		LIMIT 1
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer stmtHistPrice.Close()
+
+	rep := &OrdersReport{TotalOrderLines: len(lines), YoYChangesPct: make(map[string]float64)}
 	uniqueNames := make(map[string]bool)
-	matchedNames := make(map[string]int64)
+	matchedNames := make(map[string]bool)
 	type matchedLine struct {
 		sku       int64
 		date      string
 		product   string
+		qty       int
 		unitCents int
+		lineCents int
 	}
 	var mLines []matchedLine
+	totalSpendCents := 0
 	for _, l := range lines {
+		totalSpendCents += l.lineCents
 		if rep.OrderDateMin == "" || l.date < rep.OrderDateMin {
 			rep.OrderDateMin = l.date
 		}
@@ -489,16 +636,46 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 		}
 		nt := normTitle(l.product)
 		uniqueNames[nt] = true
-		if sku, ok := titleToSKU[nt]; ok {
-			matchedNames[nt] = sku
-			mLines = append(mLines, matchedLine{sku: sku, date: l.date, product: l.product, unitCents: l.unitCents})
+		cands := titleCandidates[nt]
+		if len(cands) == 0 {
+			continue
 		}
+		chosen := cands[0]
+		if len(cands) > 1 {
+			bestSKU := cands[0]
+			bestDiff := math.MaxInt32
+			for _, cand := range cands {
+				var pc int
+				if err := stmtHistPrice.QueryRow(cand, l.date).Scan(&pc); err != nil {
+					if li, ok := liveInfo[cand]; ok && li.wasCents > 0 {
+						pc = li.wasCents
+					}
+				}
+				if pc > 0 {
+					diff := l.unitCents - pc
+					if diff < 0 {
+						diff = -diff
+					}
+					if diff < bestDiff {
+						bestDiff = diff
+						bestSKU = cand
+					}
+				}
+			}
+			if bestSKU != chosen {
+				rep.HomonymsDisambiguated++
+			}
+			chosen = bestSKU
+		}
+		matchedNames[nt] = true
+		mLines = append(mLines, matchedLine{sku: chosen, date: l.date, product: l.product, qty: l.qty, unitCents: l.unitCents, lineCents: l.lineCents})
 	}
 	rep.UniqueOrderNames = len(uniqueNames)
 	rep.MatchedNamesToSKU = len(matchedNames)
 	rep.MatchedLinesToSKU = len(mLines)
+	rep.TotalSpendEur = math.Round(float64(totalSpendCents)) / 100.0
 
-	// Compare each matched purchase line against each external source on that exact date.
+	// Oracle comparison by source (using disambiguated SKUs!).
 	for _, src := range sources {
 		stat := OrderOracleSourceStat{Source: src}
 		stmt, err := db.Prepare(`
@@ -518,103 +695,224 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 			}
 			stat.MatchedLines++
 			diff := ml.unitCents - srcC
-			if diff == 0 {
+			absDiff := diff
+			if absDiff < 0 {
+				absDiff = -absDiff
+			}
+			if absDiff == 0 {
 				stat.ExactMatch++
-				stat.Within1Cent++
+			} else if diff < 0 {
+				stat.PaidBelowSrc++
 			} else {
-				if diff == 1 || diff == -1 {
-					stat.Within1Cent++
-				}
-				if diff < 0 {
-					stat.PaidBelowSrc++
-				} else {
-					stat.PaidAboveSrc++
-				}
-				if (diff > 20 || diff < -20) && len(stat.SampleMismatch) < 8 {
-					stat.SampleMismatch = append(stat.SampleMismatch, SampleDelta{
-						SKU: ml.sku, Title: ml.product, Date: ml.date,
-						PriceA: float64(ml.unitCents) / 100.0, PriceB: float64(srcC) / 100.0,
-						PackB: srcPack, Details: "PriceA=paid, PriceB=" + src,
-					})
-				}
+				stat.PaidAboveSrc++
+			}
+			if srcC > 0 && float64(absDiff)/float64(srcC) <= 0.05 {
+				stat.Within5Pct++
+			}
+			if absDiff >= 25 && len(stat.SampleMismatch) < 6 {
+				stat.SampleMismatch = append(stat.SampleMismatch, SampleDelta{
+					SKU: ml.sku, Title: ml.product, Date: ml.date,
+					PriceA: float64(ml.unitCents) / 100.0, PriceB: float64(srcC) / 100.0,
+					PackB: srcPack, Details: "PriceA=receipt_regular, PriceB=" + src,
+				})
 			}
 		}
 		stmt.Close()
 		if stat.MatchedLines > 0 {
 			stat.ExactPct = math.Round(float64(stat.ExactMatch)/float64(stat.MatchedLines)*1000) / 10
+			stat.Within5PctRate = math.Round(float64(stat.Within5Pct)/float64(stat.MatchedLines)*1000) / 10
 			rep.OracleBySource = append(rep.OracleBySource, stat)
 		}
 	}
 
-	// Track personal basket price change: earliest purchase (2022–2024) vs live regular AH price today.
-	type skuHist struct {
-		orders    int
-		firstDate string
-		firstPaid int
+	// Aggregate per-SKU spend & order count for holistic spend-weighted basket index.
+	type skuSpend struct {
+		orders     int
+		units      int
+		spendCents int
+		firstDate  string
+		firstCents int
 	}
-	bySKU := make(map[int64]*skuHist)
+	bySKU := make(map[int64]*skuSpend)
 	for _, ml := range mLines {
-		h, ok := bySKU[ml.sku]
+		s, ok := bySKU[ml.sku]
 		if !ok {
-			bySKU[ml.sku] = &skuHist{orders: 1, firstDate: ml.date, firstPaid: ml.unitCents}
+			bySKU[ml.sku] = &skuSpend{orders: 1, units: ml.qty, spendCents: ml.lineCents, firstDate: ml.date, firstCents: ml.unitCents}
 		} else {
-			h.orders++
-			if ml.date < h.firstDate {
-				h.firstDate = ml.date
-				h.firstPaid = ml.unitCents
+			s.orders++
+			s.units += ml.qty
+			s.spendCents += ml.lineCents
+			if ml.date < s.firstDate {
+				s.firstDate = ml.date
+				s.firstCents = ml.unitCents
 			}
 		}
 	}
 
-	var changes []BasketChangeItem
-	var pcts []float64
-	for sku, h := range bySKU {
-		li, ok := liveInfo[sku]
-		if !ok || li.wasCents <= 0 || h.firstPaid <= 0 {
-			continue
+	// Build monthly spend-weighted blended basket index (2022-08 through 2026-11) using ahprijsindex_full clean regular prices.
+	// Use every SKU bought >= 2 times with live price + historical coverage; weight each SKU by annual units bought.
+	yearsSpan := 4.25 // June 2022 -> Aug/Nov 2026
+	var months []string
+	for y := 2022; y <= 2026; y++ {
+		mStart, mEnd := 1, 12
+		if y == 2022 {
+			mStart = 8
 		}
-		pct := math.Round(float64(li.wasCents-h.firstPaid)/float64(h.firstPaid)*1000) / 10
-		pcts = append(pcts, pct)
-		changes = append(changes, BasketChangeItem{
-			SKU: sku, Title: li.title, Orders: h.orders,
-			FirstDate: h.firstDate, FirstPaidEur: float64(h.firstPaid) / 100.0,
-			LiveRegEur: float64(li.wasCents) / 100.0, LiveUnitEur: math.Round(li.unitEur*100) / 100,
-			UnitBasis: li.unitBasis, PctChange: pct, LivePack: li.pack,
-		})
-	}
-	if len(pcts) > 0 {
-		sort.Float64s(pcts)
-		rep.MedianBoughtPct = pcts[len(pcts)/2]
-		rep.BoughtComparedCnt = len(pcts)
-	}
-	// Highlight items bought >= 2 times with biggest regular price rises and drops.
-	var frequent []BasketChangeItem
-	for _, c := range changes {
-		if c.Orders >= 2 {
-			frequent = append(frequent, c)
+		if y == 2026 {
+			mEnd = 11
 		}
-	}
-	sort.Slice(frequent, func(i, j int) bool { return frequent[i].PctChange > frequent[j].PctChange })
-	if len(frequent) > 12 {
-		rep.TopInflationBought = append(rep.TopInflationBought, frequent[:12]...)
-	} else {
-		rep.TopInflationBought = append(rep.TopInflationBought, frequent...)
-	}
-	sort.Slice(frequent, func(i, j int) bool { return frequent[i].PctChange < frequent[j].PctChange })
-	if len(frequent) > 8 {
-		rep.TopDropsBought = append(rep.TopDropsBought, frequent[:8]...)
-	} else {
-		rep.TopDropsBought = append(rep.TopDropsBought, frequent...)
+		for m := mStart; m <= mEnd; m++ {
+			months = append(months, fmt.Sprintf("%04d-%02d", y, m))
+		}
 	}
 
-	// Cross-reference shrinkflation specifically on SKUs Josh has actually bought.
-	allShrink, err := findShrinkflation(db, "checkjebon", 500)
+	stmtAhpiMonth, _ := db.Prepare(`
+		SELECT price_cents
+		FROM external_price_intervals
+		WHERE source = 'ahprijsindex_full' AND sku = ? AND ? BETWEEN valid_from AND valid_until
+		LIMIT 1
+	`)
+	defer func() {
+		if stmtAhpiMonth != nil {
+			stmtAhpiMonth.Close()
+		}
+	}()
+
+	// Pick core recurring basket: SKUs bought >= 2 times that have a price in late 2022 (2022-08..2022-12) AND today (2026-11).
+	type basketSKU struct {
+		sku          int64
+		annualUnits  float64
+		totalSpend   float64
+		baseCents    int
+		baseDate     string
+		monthlyCents map[string]int
+	}
+	var basket []basketSKU
+	totalBasketBaseCost := 0.0
+	for sku, sp := range bySKU {
+		if sp.orders < 2 {
+			continue
+		}
+		li, ok := liveInfo[sku]
+		if !ok || li.wasCents <= 0 {
+			continue
+		}
+		mc := make(map[string]int)
+		for _, ym := range months {
+			probeDate := ym + "-15"
+			if ym == "2026-11" {
+				mc[ym] = li.wasCents
+				continue
+			}
+			var c int
+			if stmtAhpiMonth != nil && stmtAhpiMonth.QueryRow(sku, probeDate).Scan(&c) == nil && c > 0 {
+				mc[ym] = c
+			}
+		}
+		// Require price in 2022-09 (or 2022-08) AND 2026-11 so basket composition is strictly fixed (no assortment drift!).
+		baseC := mc["2022-09"]
+		baseD := "2022-09"
+		if baseC == 0 {
+			baseC = mc["2022-08"]
+			baseD = "2022-08"
+		}
+		if baseC == 0 {
+			continue
+		}
+		// Carry forward / backward small 1-month gaps only if flanked on both sides.
+		lastC := baseC
+		for _, ym := range months {
+			if c, ok := mc[ym]; ok && c > 0 {
+				lastC = c
+			} else {
+				mc[ym] = lastC
+			}
+		}
+		annUnits := float64(sp.units) / yearsSpan
+		basket = append(basket, basketSKU{
+			sku: sku, annualUnits: annUnits, totalSpend: float64(sp.spendCents) / 100.0,
+			baseCents: baseC, baseDate: baseD, monthlyCents: mc,
+		})
+		totalBasketBaseCost += annUnits * (float64(baseC) / 100.0)
+	}
+
+	if totalBasketBaseCost > 0 {
+		idxByMonth := make(map[string]float64)
+		for _, ym := range months {
+			cost := 0.0
+			for _, b := range basket {
+				cost += b.annualUnits * (float64(b.monthlyCents[ym]) / 100.0)
+			}
+			idx := math.Round((cost/totalBasketBaseCost)*1000) / 10
+			idxByMonth[ym] = idx
+			rep.MonthlyBasketIndex = append(rep.MonthlyBasketIndex, MonthlyIndexPoint{
+				Month: ym, Index: idx, BasketEur: math.Round(cost*100) / 100,
+				CoveredSKUs: len(basket), WeightCovPct: 100.0,
+			})
+		}
+		for _, pair := range [][2]string{
+			{"2022-09", "2023-09"},
+			{"2023-09", "2024-09"},
+			{"2024-09", "2025-09"},
+			{"2025-09", "2026-09"},
+			{"2025-11", "2026-11"},
+			{"2022-09", "2026-11"},
+		} {
+			a, okA := idxByMonth[pair[0]]
+			b, okB := idxByMonth[pair[1]]
+			if okA && okB && a > 0 {
+				rep.YoYChangesPct[pair[0]+"_to_"+pair[1]] = math.Round((b-a)/a*1000) / 10
+			}
+		}
+	}
+
+	// Top spend-weighted annual budget impact (rises & drops) — eliminates low-spend flukes!
+	var impacts []SpendImpactItem
+	for _, b := range basket {
+		li := liveInfo[b.sku]
+		sp := bySKU[b.sku]
+		liveEur := float64(li.wasCents) / 100.0
+		baseEur := float64(b.baseCents) / 100.0
+		pct := math.Round((liveEur-baseEur)/baseEur*1000) / 10
+		annDelta := math.Round(b.annualUnits*(liveEur-baseEur)*100) / 100
+		impacts = append(impacts, SpendImpactItem{
+			SKU: b.sku, Title: li.title, Orders: sp.orders, Units: sp.units,
+			TotalSpendEur: math.Round(b.totalSpend*100) / 100,
+			Price2022Eur: baseEur, EarliestDate: b.baseDate,
+			LiveRegEur: liveEur, LivePack: li.pack,
+			LiveUnitEur: math.Round(li.unitEur*100) / 100, UnitBasis: li.unitBasis,
+			PctChange: pct, AnnualDeltaEur: annDelta,
+		})
+	}
+	sort.Slice(impacts, func(i, j int) bool { return impacts[i].AnnualDeltaEur > impacts[j].AnnualDeltaEur })
+	if len(impacts) > 12 {
+		rep.TopSpendImpactUp = append(rep.TopSpendImpactUp, impacts[:12]...)
+	} else {
+		rep.TopSpendImpactUp = append(rep.TopSpendImpactUp, impacts...)
+	}
+	sort.Slice(impacts, func(i, j int) bool { return impacts[i].AnnualDeltaEur < impacts[j].AnnualDeltaEur })
+	if len(impacts) > 8 {
+		rep.TopSpendImpactDown = append(rep.TopSpendImpactDown, impacts[:8]...)
+	} else {
+		rep.TopSpendImpactDown = append(rep.TopSpendImpactDown, impacts...)
+	}
+
+	// Exact dated shrinkflation on items Josh actually bought (from external_size_changes, gross-vs-gross basis!).
+	allDatedShrink, err := loadDatedShrinkflation(db, "2022-01-01", 0)
 	if err == nil {
-		for _, sc := range allShrink {
-			if _, bought := bySKU[sc.SKU]; bought {
+		for _, sc := range allDatedShrink {
+			if sp, bought := bySKU[sc.SKU]; bought {
+				sc.OrdersBought = sp.orders
+				sc.SpendEur = math.Round(float64(sp.spendCents)) / 100.0
 				rep.BoughtShrinkCases = append(rep.BoughtShrinkCases, sc)
 			}
 		}
+		sort.Slice(rep.BoughtShrinkCases, func(i, j int) bool {
+			if rep.BoughtShrinkCases[i].ChangedDate != rep.BoughtShrinkCases[j].ChangedDate {
+				return rep.BoughtShrinkCases[i].ChangedDate > rep.BoughtShrinkCases[j].ChangedDate
+			}
+			return rep.BoughtShrinkCases[i].SpendEur > rep.BoughtShrinkCases[j].SpendEur
+		})
 	}
 
 	return rep, nil

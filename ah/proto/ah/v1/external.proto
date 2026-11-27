@@ -11,6 +11,9 @@ enum ExternalSource {
   EXTERNAL_SOURCE_ZENODO_SUPERMARKETS = 3;
   EXTERNAL_SOURCE_CHECKJEBON = 4;
   EXTERNAL_SOURCE_LEGACY_AH_SYNC = 5;
+  EXTERNAL_SOURCE_AHPRIJSINDEX_FULL = 6;
+  EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS = 7;
+  EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE = 8;
 }
 
 // Lossless run-length-encoded historical price interval for one AH SKU from an external source.
@@ -28,12 +31,13 @@ message ExternalPriceInterval {
   UnitBasis unit_basis = 11;
   double unit_price_eur = 12;
   int32 observations = 13; // Number of raw daily/weekly points collapsed into this interval
+  bool is_interpolated = 14;
 }
 
-// Historical promotional offer from an external source (e.g. MealieShopper 2008-2026 folder archive).
+// Historical promotional offer from an external source.
 message ExternalOffer {
   ExternalSource source = 1;
-  string offer_key = 2; // Source-specific ID (e.g. "folder:..." or numeric SKU)
+  string offer_key = 2; // Source-specific ID (e.g. "folder:..." or "<sku>:<range>")
   int64 sku = 3;        // 0 when folder-only / unlinked to a numeric AH SKU
   string valid_from = 4;
   string valid_until = 5;
@@ -43,4 +47,20 @@ message ExternalOffer {
   string title = 9;
   string brand = 10;
   string unit_size = 11;
+  repeated string tiered_offer = 12;
+}
+
+// Dated pack-size / shrinkflation event for one SKU (or confirmed SKU replacement).
+message ExternalSizeChange {
+  ExternalSource source = 1;
+  int64 sku = 2;
+  int64 replacement_sku = 3; // Non-zero for SKU-swap shrinkflation
+  string changed_date = 4;   // YYYY-MM-DD (Monday of ISO week when week-level)
+  string old_size = 5;
+  string new_size = 6;
+  int32 price_at_change_cents = 7;
+  double unit_change_pct = 8;
+  string detection_method = 9; // e.g. "size_history", "within_sku", "sku_swap"
+  string title = 10;
+  string brand = 11;
 }
