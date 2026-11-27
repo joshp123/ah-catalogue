@@ -18,7 +18,6 @@ import (
 	"time"
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
-	"github.com/joshp123/ah-catalogue/ah/internal/ahapi"
 )
 
 // DefaultCommonCrawlIndexes targets pre-2022 crawls where ah.nl served SSR HTML/JSON-LD prices
@@ -44,7 +43,8 @@ type ccCDXRecord struct {
 }
 
 var (
-	reLDJSON       = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	reProductURLSKU = regexp.MustCompile(`/product/wi(\d+)`)
+	reLDJSON        = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
 	reItempropPr   = regexp.MustCompile(`(?i)itemprop=["']price["'][^>]*content=["']([0-9]+[.,][0-9]{1,2})["']`)
 	reHTMLTitle    = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 	reUnitSizeSpan = regexp.MustCompile(`(?i)(?:product-card-hero-price_unitSize|product-unit-size|salesUnitSize)[^">]*["'][^>]*>([^<]{1,40})<`)
@@ -226,7 +226,7 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 	crawlsOK := 0
 
 	for _, cid := range DefaultCommonCrawlIndexes {
-		baseURL := fmt.Sprintf("https://index.commoncrawl.org/%s-index?url=www.ah.nl/producten/product/wi*&output=json&filter=status:200&fl=url,filename,offset,length,timestamp", cid)
+		baseURL := fmt.Sprintf("https://index.commoncrawl.org/%s-index?url=www.ah.nl/producten/product/wi*&output=json&filter=status:200", cid)
 		pgBytes, _, err := fetchWithRetry(cdxClient, func() (*http.Request, error) {
 			return http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"&showNumPages=true", nil)
 		}, 4)
@@ -250,7 +250,7 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 				continue
 			}
 			sc := bufio.NewScanner(bytes.NewReader(b))
-			sc.Buffer(make([]byte, 256*1024), 2*1024*1024)
+			sc.Buffer(make([]byte, 256*1024), 4*1024*1024)
 			for sc.Scan() {
 				ln := strings.TrimSpace(sc.Text())
 				if ln == "" {
@@ -260,8 +260,12 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 				if json.Unmarshal([]byte(ln), &rec) != nil {
 					continue
 				}
-				sku, ok := ahapi.ParseSKUFromPath(rec.URL)
-				if !ok || len(rec.Timestamp) < 8 || rec.Filename == "" {
+				mSKU := reProductURLSKU.FindStringSubmatch(rec.URL)
+				if mSKU == nil || len(rec.Timestamp) < 8 || rec.Filename == "" {
+					continue
+				}
+				sku, errS := strconv.ParseInt(mSKU[1], 10, 64)
+				if errS != nil || sku <= 0 {
 					continue
 				}
 				key := fmt.Sprintf("%s:%d", cid, sku)
