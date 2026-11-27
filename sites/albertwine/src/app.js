@@ -196,7 +196,7 @@ function renderTableAndMobile(vm) {
     mlist.hidden = true;
     empty.hidden = false;
     $("empty-msg").textContent = state.offerOnly
-      ? `No bottles in the value band between €${state.minPrice} and €${Math.min(state.maxPrice, vm.maxUniversePrice)} are on public offer right now.`
+      ? `No bottles in the value band between €${state.minPrice} and €${Math.min(state.maxPrice, vm.maxUniversePrice)} are on bonus right now.`
       : `No bottles in the value band sit between €${state.minPrice} and €${Math.min(state.maxPrice, vm.maxUniversePrice)}.`;
     return;
   }
