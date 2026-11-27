@@ -992,22 +992,24 @@ func writeJSON(path string, v any) error {
 
 // --- Personal 310-shop reconciliation (strictly local, never written to public repo) ---
 
+type posAmount struct {
+	Amount float64 `json:"amount"`
+}
+
 type posExport struct {
 	Details []struct {
-		TransactionID string `json:"transactionId"`
-		DateTime      string `json:"dateTime"`
-		Total         struct {
-			Amount float64 `json:"amount"`
-		} `json:"total"`
-		ProductLines []struct {
-			ID          string `json:"id"`
-			Description string `json:"description"`
-			Quantity    string `json:"quantity"`
-			Amount      string `json:"amount"`
-		} `json:"productLines"`
+		ID       string  `json:"id"`
+		DateTime string  `json:"dateTime"`
+		Total    float64 `json:"total"`
+		Products []struct {
+			ID       int       `json:"id"`
+			Name     string    `json:"name"`
+			Quantity float64   `json:"quantity"`
+			Amount   posAmount `json:"amount"`
+		} `json:"products"`
 		Discounts []struct {
-			Label  string `json:"label"`
-			Amount string `json:"amount"`
+			Name   string    `json:"name"`
+			Amount posAmount `json:"amount"`
 		} `json:"discounts"`
 	} `json:"details"`
 	PosToSku map[string]int64 `json:"posToSku"`
@@ -1265,35 +1267,33 @@ func buildPersonalBundle(
 				continue
 			}
 			yr, _ := strconv.Atoi(det.DateTime[:4])
-			txID := "pos:" + det.TransactionID
+			txID := "pos:" + det.ID
 			posOrders[txID] = true
 			addYearShop(yr, txID)
 			for _, disc := range det.Discounts {
-				v, _ := strconv.ParseFloat(strings.ReplaceAll(disc.Amount, ",", "."), 64)
-				yearBonus[yr] += math.Abs(v)
+				yearBonus[yr] += math.Abs(disc.Amount.Amount)
 			}
-			for _, pl := range det.ProductLines {
-				amtF, _ := strconv.ParseFloat(strings.ReplaceAll(pl.Amount, ",", "."), 64)
+			for _, pl := range det.Products {
+				amtF := pl.Amount.Amount
 				if amtF <= 0 {
 					continue
 				}
 				yearGross[yr] += amtF
-				qtyF, _ := strconv.ParseFloat(strings.ReplaceAll(pl.Quantity, ",", "."), 64)
+				qtyF := pl.Quantity
 				if qtyF <= 0 {
 					qtyF = 1
 				}
-				sku := pos.PosToSku[pl.ID]
+				sku := pos.PosToSku[strconv.Itoa(pl.ID)]
 				if sku <= 0 {
 					sku = 0
 				}
-				// Weighted POS lines (e.g. quantity "0.750" kg) vs integer packs.
+				// Weighted POS lines vs integer packs.
 				uc := int(math.Round((amtF / qtyF) * 100))
 				if qtyF != math.Floor(qtyF) && bySKU[sku] != nil && bySKU[sku].RegularCents > 0 {
-					// Convert weighted receipt line to equivalent packs at regular price.
 					qtyF = round2((amtF * 100.0) / float64(bySKU[sku].RegularCents))
 					uc = bySKU[sku].RegularCents
 				}
-				a := getAcc(sku, pl.Description)
+				a := getAcc(sku, pl.Name)
 				a.totalUnits += qtyF
 				a.totalShops[txID] = true
 				if d >= day1Y {
