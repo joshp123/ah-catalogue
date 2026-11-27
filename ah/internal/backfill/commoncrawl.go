@@ -307,6 +307,8 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 	}
 	resCh := make(chan obsResult, workers*4)
 	var doneCnt, okCnt, noPriceCnt, errCnt atomic.Int64
+	var throttleMs atomic.Int64
+	throttleMs.Store(120) // Polite CloudFront pacing (~15-20 req/s with 4 workers) to avoid 503 burst throttling.
 
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -317,19 +319,28 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 				if ctx.Err() != nil {
 					return
 				}
+				if ms := throttleMs.Load(); ms > 0 {
+					time.Sleep(time.Duration(ms) * time.Millisecond)
+				}
 				rng := fmt.Sprintf("bytes=%d-%d", j.offset, j.offset+j.length-1)
-				b, _, err := fetchWithRetry(warcClient, func() (*http.Request, error) {
+				b, status, err := fetchWithRetry(warcClient, func() (*http.Request, error) {
 					req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://data.commoncrawl.org/"+j.filename, nil)
 					if rErr != nil {
 						return nil, rErr
 					}
 					req.Header.Set("Range", rng)
 					return req, nil
-				}, 3)
+				}, 4)
 				if err != nil {
+					if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
+						throttleMs.Store(min(throttleMs.Load()+150, 1500))
+					}
 					errCnt.Add(1)
 					resCh <- obsResult{ok: false}
 					continue
+				}
+				if cur := throttleMs.Load(); cur > 120 {
+					throttleMs.Store(max(120, cur-10))
 				}
 				gr, gErr := gzip.NewReader(bytes.NewReader(b))
 				if gErr != nil {

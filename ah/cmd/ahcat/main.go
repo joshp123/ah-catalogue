@@ -107,12 +107,13 @@ func main() {
 	case "backfill":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		sources := fs.String("sources", "all", "Comma-separated: all | mealieshopper-prices,mealieshopper-offers,zenodo,checkjebon,ahprijsindex-full,allesupers")
-		workers := fs.Int("workers", 16, "Concurrent workers for ahprijsindex-full")
+		sources := fs.String("sources", "all", "Comma-separated: all | mealieshopper-prices,mealieshopper-offers,zenodo,checkjebon,checkjebon-daily,commoncrawl,wayback,ahprijsindex-full,allesupers")
+		workers := fs.Int("workers", 16, "Concurrent workers for ahprijsindex-full / commoncrawl")
 		includeHistorical := fs.Bool("include-historical", false, "Also fetch historical/discontinued SKUs in ahprijsindex-full")
 		maxSKUs := fs.Int("max-skus", 0, "Optional cap on ahprijsindex-full SKUs (0 = all pending)")
+		skusArg := fs.String("skus", "", "Comma-separated SKU list for targeted wayback backfill")
 		_ = fs.Parse(args)
-		err = runBackfill(ctx, *dbPath, *sources, *workers, *includeHistorical, *maxSKUs)
+		err = runBackfill(ctx, *dbPath, *sources, *workers, *includeHistorical, *maxSKUs, *skusArg)
 
 	case "status":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -500,7 +501,7 @@ func runMigrateLegacy(oldDB, dbPath string) error {
 	return nil
 }
 
-func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, includeHistorical bool, maxSKUs int) error {
+func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, includeHistorical bool, maxSKUs int, skusArg string) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
@@ -546,6 +547,11 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 			}
 		case "commoncrawl":
 			if _, err := runner.ImportCommonCrawlAH(ctx, workers); err != nil {
+				return err
+			}
+		case "wayback":
+			skus := backfill.ParseSKUList(skusArg)
+			if _, err := runner.ImportWaybackSKUs(ctx, skus); err != nil {
 				return err
 			}
 		case "ahprijsindex-full":
