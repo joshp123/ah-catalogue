@@ -805,6 +805,175 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
         raise
 
 
+def discover_algolia_config() -> tuple[str, str, str]:
+    app_id = os.environ.get("VIVINO_ALGOLIA_APP_ID")
+    api_key = os.environ.get("VIVINO_ALGOLIA_API_KEY")
+    index_name = os.environ.get("VIVINO_ALGOLIA_INDEX", "WINES_prod")
+    if app_id and api_key:
+        return app_id, api_key, index_name
+    # Dynamically read the public client-side search config from Vivino's own navigation bundle.
+    page = http_get("https://www.vivino.com/explore", accept="text/html").decode("utf-8", "ignore")
+    m_nav = re.search(r'src="(/packs/navigation-[a-f0-9]+\.js)"', page)
+    if not m_nav:
+        raise RuntimeError("Could not locate Vivino navigation bundle")
+    js = http_get("https://www.vivino.com" + m_nav.group(1), accept="*/*").decode("utf-8", "ignore")
+    m_cfg = re.search(r'e\.default\("([A-Z0-9]+)","([a-f0-9]+)"\).*?initIndex\("([^"]+)"\)', js)
+    if not m_cfg:
+        raise RuntimeError("Could not extract public search index config from Vivino bundle")
+    return m_cfg.group(1), m_cfg.group(2), m_cfg.group(3)
+
+
+def query_vivino_algolia(
+    app_id: str, api_key: str, index_name: str, query: str, hits_per_page: int = 6
+) -> list[dict[str, Any]]:
+    url = f"https://{app_id.lower()}-dsn.algolia.net/1/indexes/{index_name}/query"
+    payload = json.dumps({"query": query, "hitsPerPage": hits_per_page}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "X-Algolia-Application-Id": app_id,
+            "X-Algolia-API-Key": api_key,
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+            "Referer": "https://www.vivino.com/",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    return data.get("hits") or []
+
+
+def cmd_fetch_ah_algolia(args: argparse.Namespace) -> None:
+    conn = connect_db(args.db)
+    ah_wines = load_ah_wines(args.ah_db)
+    already_settled = {
+        r[0]
+        for r in conn.execute(
+            "SELECT ah_product_id FROM current_ah_vivino_matches WHERE match_status IN ('matched', 'private_label')"
+        ).fetchall()
+    }
+    todo = [w for w in ah_wines if args.force or w["id"] not in already_settled]
+    if args.limit:
+        todo = todo[: args.limit]
+    app_id, api_key, index_name = discover_algolia_config()
+    run_id = start_run(conn, "ah_algolia", f"{len(todo)}/{len(ah_wines)} AH wines ({index_name})")
+    seen = 0
+    added = 0
+    try:
+        for idx, w in enumerate(todo, 1):
+            q1 = normalize_ah_query(w["title"], w.get("brand"))
+            queries = [q1]
+            # Strip Dutch grape/style words for a second fallback query if q1 is too specific
+            q2 = re.sub(
+                r"\b(rood|rode|wit|witte|rosé|rose|droog|droge|soepel|stevig|fris|vol|zoet|halfzoet|spumante|frizzante|tinto|blanco)\b",
+                " ",
+                q1,
+                flags=re.I,
+            )
+            q2 = re.sub(r"\s+", " ", q2).strip()
+            if q2 and q2.lower() != q1.lower():
+                queries.append(q2)
+            hits_by_id: dict[int, dict[str, Any]] = {}
+            used_q = q1
+            for q in queries:
+                try:
+                    hits = query_vivino_algolia(app_id, api_key, index_name, q, hits_per_page=6)
+                except Exception as e:
+                    print(f"  [warn-algolia] AH {w['id']} ({q}): {e}", file=sys.stderr, flush=True)
+                    continue
+                for h in hits:
+                    wid = h.get("id")
+                    if wid and int(wid) not in hits_by_id:
+                        hits_by_id[int(wid)] = h
+                if len(hits_by_id) >= 4:
+                    break
+            ts = utcnow()
+            seen += 1
+            for rank, (wid, h) in enumerate(list(hits_by_id.items())[:8], 1):
+                winery = h.get("winery") or {}
+                region = h.get("region") or {}
+                stats = h.get("statistics") or {}
+                w_name = h.get("name") or ""
+                winery_name = winery.get("name")
+                full_name = f"{winery_name} {w_name}".strip() if winery_name else w_name
+                seo = h.get("seo_name") or ""
+                v_url = f"https://www.vivino.com/{seo}/w/{wid}" if seo else f"https://www.vivino.com/w/{wid}"
+                rating = stats.get("ratings_average")
+                if rating == 0:
+                    rating = None
+                rcnt = stats.get("ratings_count")
+                cc = region.get("country")
+                cc_upper = cc.upper() if isinstance(cc, str) else None
+                upsert_wine(
+                    conn,
+                    wine_id=wid,
+                    winery_id=winery.get("id"),
+                    winery_name=winery_name,
+                    wine_name=w_name,
+                    full_name=full_name,
+                    wine_type_id=h.get("type_id"),
+                    country_code=cc_upper,
+                    region_name=region.get("name"),
+                    is_natural=1 if h.get("is_natural") else 0,
+                    vivino_url=v_url,
+                    seen_at=ts,
+                )
+                if rating is not None and should_append_observation(
+                    conn, wid, "ALGOLIA", float(rating), rcnt, None
+                ):
+                    conn.execute(
+                        """
+                        INSERT INTO vivino_observations (
+                            run_id, wine_id, source, market_country, observed_at,
+                            rating_avg, ratings_count
+                        ) VALUES (?, ?, 'vivino_algolia', 'ALGOLIA', ?, ?, ?)
+                        """,
+                        (run_id, wid, ts, float(rating), rcnt),
+                    )
+                conn.execute(
+                    """
+                    INSERT INTO ah_vivino_candidates (
+                        run_id, ah_product_id, ah_title, ah_brand, ah_category,
+                        query_used, rank, vivino_wine_id, vivino_title,
+                        vivino_winery, vivino_region, vivino_country,
+                        vivino_rating, vivino_ratings_count,
+                        vivino_url, fetched_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        run_id,
+                        w["id"],
+                        w["title"],
+                        w.get("brand"),
+                        w.get("category"),
+                        f"algolia:{used_q}",
+                        rank,
+                        wid,
+                        full_name,
+                        winery_name,
+                        region.get("name"),
+                        cc_upper,
+                        float(rating) if rating is not None else None,
+                        rcnt,
+                        v_url,
+                        ts,
+                    ),
+                )
+                added += 1
+            if idx % 50 == 0 or idx == len(todo):
+                conn.commit()
+                print(f"  [ah_algolia] {idx}/{len(todo)} done ({added} candidates)", flush=True)
+            time.sleep(args.delay)
+        conn.commit()
+        finish_run(conn, run_id, "ok", seen, added)
+        print(json.dumps({"status": "ok", "ah_wines_checked": seen, "candidates_added": added}))
+    except Exception as e:
+        conn.commit()
+        finish_run(conn, run_id, "error", seen, added, str(e))
+        raise
+
+
 def cmd_import_matches(args: argparse.Namespace) -> None:
     conn = connect_db(args.db)
     rows = json.loads(Path(args.input).read_text(encoding="utf-8"))
@@ -1171,6 +1340,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--max-pages-per-slice", type=int, default=90, help="Safety page cap per price slice")
     p_exp.add_argument("--force", action="store_true", help="Re-crawl completed checkpoints")
 
+    p_alg = sub.add_parser("fetch-ah-algolia", help="Fetch full-catalogue Vivino search candidates via Vivino's public search index")
+    p_alg.add_argument("--ah-db", default=DEFAULT_AH_DB, help="Path to ah.sqlite")
+    p_alg.add_argument("--delay", type=float, default=0.06, help="Delay between requests (s)")
+    p_alg.add_argument("--limit", type=int, default=0, help="Optional cap")
+    p_alg.add_argument("--force", action="store_true", help="Include already-settled SKUs")
+
     p_imp = sub.add_parser("import-matches", help="Append verified AH->Vivino match JSON")
     p_imp.add_argument("--input", required=True, help="Path to JSON array of matches")
     p_imp.add_argument("--method", default="hydrogen_agent", help="Match method tag")
@@ -1190,6 +1365,8 @@ def main() -> None:
         cmd_ingest_hf(args)
     elif args.cmd == "fetch-ah-candidates":
         cmd_fetch_ah_candidates(args)
+    elif args.cmd == "fetch-ah-algolia":
+        cmd_fetch_ah_algolia(args)
     elif args.cmd == "fetch-tastes":
         cmd_fetch_tastes(args)
     elif args.cmd == "crawl-explore":
