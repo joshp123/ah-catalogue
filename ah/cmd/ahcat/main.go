@@ -125,8 +125,9 @@ func main() {
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		ordersTSV := fs.String("orders-tsv", "", "Optional local order-lines.tsv path for ground-truth comparison")
 		ordersSummaryTSV := fs.String("orders-summary-tsv", "", "Optional order summaries TSV (with Bonusvoordeel) from parse-ah-emails")
+		posReceiptsJSON := fs.String("pos-receipts-json", "", "Optional local AH in-store POS kassabonnen JSON (posReceiptsPage + posReceiptDetails + posToSku)")
 		_ = fs.Parse(args)
-		err = runCoherence(*dbPath, *ordersTSV, *ordersSummaryTSV)
+		err = runCoherence(*dbPath, *ordersTSV, *ordersSummaryTSV, *posReceiptsJSON)
 
 	case "parse-ah-emails":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -543,6 +544,10 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 			if _, err := runner.ImportAllesupersKrimpflatie(ctx); err != nil {
 				return err
 			}
+		case "commoncrawl":
+			if _, err := runner.ImportCommonCrawlAH(ctx, workers); err != nil {
+				return err
+			}
 		case "ahprijsindex-full":
 			if err := runner.ImportAhprijsindexFull(ctx, workers, includeHistorical, maxSKUs); err != nil {
 				return err
@@ -597,13 +602,13 @@ func runStatus(dbPath string) error {
 	return nil
 }
 
-func runCoherence(dbPath, ordersTSV, ordersSummaryTSV string) error {
+func runCoherence(dbPath, ordersTSV, ordersSummaryTSV, posReceiptsJSON string) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	rep, err := coherence.Run(st.DB, ordersTSV, ordersSummaryTSV)
+	rep, err := coherence.Run(st.DB, ordersTSV, ordersSummaryTSV, posReceiptsJSON)
 	if err != nil {
 		return err
 	}

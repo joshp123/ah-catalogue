@@ -154,8 +154,27 @@ type RecurringItemTrajectory struct {
 	AnnualDeltaEur float64            `json:"annual_budget_impact_eur"`
 }
 
+type LongTermAnchorItem struct {
+	SKU           int64   `json:"sku"`
+	Title         string  `json:"title"`
+	Orders        int     `json:"orders"`
+	TotalSpendEur float64 `json:"total_spend_eur"`
+	EarliestDate  string  `json:"earliest_archive_date"`
+	EarliestEur   float64 `json:"earliest_archive_eur"`
+	EarliestPack  string  `json:"earliest_pack,omitempty"`
+	Price2020Eur  float64 `json:"price_2020_eur,omitempty"`
+	Price2022Eur  float64 `json:"price_2022_eur,omitempty"`
+	LiveRegEur    float64 `json:"live_regular_eur"`
+	LivePack      string  `json:"live_pack"`
+	PctChange     float64 `json:"long_term_pct_change"`
+}
+
 type OrdersReport struct {
 	TotalOrderLines       int                       `json:"total_order_lines"`
+	InStoreReceiptsMerged int                       `json:"in_store_receipts_merged,omitempty"`
+	InStoreLinesMerged    int                       `json:"in_store_lines_merged,omitempty"`
+	InStoreSpendEur       float64                   `json:"in_store_spend_eur,omitempty"`
+	InStoreDiscountsEur   float64                   `json:"in_store_discounts_eur,omitempty"`
 	UniqueOrderNames      int                       `json:"unique_order_product_names"`
 	MatchedNamesToSKU     int                       `json:"matched_names_to_ah_sku"`
 	MatchedLinesToSKU     int                       `json:"matched_lines_to_ah_sku"`
@@ -176,6 +195,7 @@ type OrdersReport struct {
 	TopSpendImpactUp      []SpendImpactItem         `json:"top_spend_impact_rises"`
 	TopSpendImpactDown    []SpendImpactItem         `json:"top_spend_impact_drops"`
 	TopRecurringItems     []RecurringItemTrajectory `json:"top_recurring_items"`
+	LongTerm10YrAnchors   []LongTermAnchorItem      `json:"long_term_pre2022_anchors,omitempty"`
 	BoughtShrinkCases     []DatedShrinkCase         `json:"dated_shrinkflation_on_items_bought"`
 }
 
@@ -190,7 +210,7 @@ type Report struct {
 	Orders           *OrdersReport       `json:"orders_oracle,omitempty"`
 }
 
-func Run(db *sql.DB, ordersTSV, ordersSummaryTSV string) (*Report, error) {
+func Run(db *sql.DB, ordersTSV, ordersSummaryTSV, posReceiptsJSON string) (*Report, error) {
 	rep := &Report{}
 	_ = db.QueryRow(`SELECT COUNT(*) FROM product_current WHERE active = 1`).Scan(&rep.LiveActiveSKUs)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM product_current WHERE active = 1 AND shop_type = 'AH' AND channel_state = 'ORDERABLE_ONLINE'`).Scan(&rep.LiveOrderableAH)
@@ -284,9 +304,9 @@ func Run(db *sql.DB, ordersTSV, ordersSummaryTSV string) (*Report, error) {
 		rep.RecentShrink2026 = shrinks
 	}
 
-	// 5. Optional private orders TSV ground-truth comparison + holistic blended basket
+	// 5. Optional private orders TSV + in-store POS kassabonnen ground-truth comparison + holistic blended basket
 	if ordersTSV != "" {
-		ordRep, err := compareOrdersTSV(db, ordersTSV, ordersSummaryTSV, srcNames)
+		ordRep, err := compareOrdersTSV(db, ordersTSV, ordersSummaryTSV, posReceiptsJSON, srcNames)
 		if err != nil {
 			return nil, fmt.Errorf("orders oracle: %w", err)
 		}
@@ -552,7 +572,7 @@ type orderLine struct {
 	lineCents int
 }
 
-func compareOrdersTSV(db *sql.DB, path, summaryPath string, sources []string) (*OrdersReport, error) {
+func compareOrdersTSV(db *sql.DB, path, summaryPath, posReceiptsPath string, sources []string) (*OrdersReport, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -757,6 +777,67 @@ func compareOrdersTSV(db *sql.DB, path, summaryPath string, sources []string) (*
 	}
 	rep.UniqueOrderNames = len(uniqueNames)
 	rep.MatchedNamesToSKU = len(matchedNames)
+
+	// Merge optional AH in-store POS kassabonnen JSON (exact POS ID -> AH webshop SKU mapping!).
+	if posReceiptsPath != "" {
+		if raw, err := os.ReadFile(posReceiptsPath); err == nil {
+			var posDump struct {
+				PosToSku map[string]int64 `json:"posToSku"`
+				Details  []struct {
+					DateTime string `json:"dateTime"`
+					Products []struct {
+						ID       int64  `json:"id"`
+						Quantity int    `json:"quantity"`
+						Name     string `json:"name"`
+						Amount   struct {
+							Amount float64 `json:"amount"`
+						} `json:"amount"`
+					} `json:"products"`
+					Discounts []struct {
+						Name   string `json:"name"`
+						Amount struct {
+							Amount float64 `json:"amount"`
+						} `json:"amount"`
+					} `json:"discounts"`
+				} `json:"details"`
+			}
+			if json.Unmarshal(raw, &posDump) == nil {
+				rep.InStoreReceiptsMerged = len(posDump.Details)
+				posSpendC := 0
+				posDiscC := 0
+				for _, r := range posDump.Details {
+					dt := r.DateTime
+					if len(dt) >= 10 {
+						dt = dt[:10]
+					}
+					for _, d := range r.Discounts {
+						posDiscC += int(math.Round(math.Abs(d.Amount.Amount) * 100.0))
+					}
+					for _, p := range r.Products {
+						lc := int(math.Round(p.Amount.Amount * 100.0))
+						if lc <= 0 || p.Quantity <= 0 {
+							continue
+						}
+						rep.InStoreLinesMerged++
+						rep.TotalOrderLines++
+						totalSpendCents += lc
+						posSpendC += lc
+						sku := posDump.PosToSku[strconv.FormatInt(p.ID, 10)]
+						if sku > 0 {
+							uc := int(math.Round(float64(lc) / float64(p.Quantity)))
+							mLines = append(mLines, matchedLine{
+								sku: sku, date: dt, product: p.Name,
+								qty: p.Quantity, unitCents: uc, lineCents: lc,
+							})
+						}
+					}
+				}
+				rep.InStoreSpendEur = math.Round(float64(posSpendC)) / 100.0
+				rep.InStoreDiscountsEur = math.Round(float64(posDiscC)) / 100.0
+			}
+		}
+	}
+
 	rep.MatchedLinesToSKU = len(mLines)
 	rep.TotalSpendEur = math.Round(float64(totalSpendCents)) / 100.0
 	matchedSpendCents := 0
@@ -1224,6 +1305,73 @@ func compareOrdersTSV(db *sql.DB, path, summaryPath string, sources []string) (*
 		recurring = recurring[:30]
 	}
 	rep.TopRecurringItems = recurring
+
+	// Long-term pre-2022 archive anchors (Common Crawl 2015-2022 + Wayback) on items Josh actually bought!
+	stmtCC, _ := db.Prepare(`
+		SELECT valid_from, price_cents, COALESCE(pack_size_raw, '')
+		FROM external_price_intervals
+		WHERE source IN ('commoncrawl_ah', 'wayback_ah') AND sku = ? AND valid_from < '2022-07-01'
+		ORDER BY valid_from ASC
+	`)
+	if stmtCC != nil {
+		var anchors []LongTermAnchorItem
+		for sku, sp := range bySKU {
+			if sp.orders < 2 {
+				continue
+			}
+			li, ok := liveInfo[sku]
+			if !ok || li.wasCents <= 0 {
+				continue
+			}
+			cRows, qErr := stmtCC.Query(sku)
+			if qErr != nil {
+				continue
+			}
+			var earlyD, earlyPk string
+			var earlyC, c2020 int
+			for cRows.Next() {
+				var d, pk string
+				var c int
+				if cRows.Scan(&d, &c, &pk) == nil && c > 0 {
+					if earlyC == 0 {
+						earlyD, earlyC, earlyPk = d, c, pk
+					}
+					if strings.HasPrefix(d, "2020-") && c2020 == 0 {
+						c2020 = c
+					}
+				}
+			}
+			cRows.Close()
+			if earlyC == 0 {
+				continue
+			}
+			var c2022 int
+			if stmtAhpiMonth != nil {
+				_ = stmtAhpiMonth.QueryRow(sku, "2022-09-15").Scan(&c2022)
+			}
+			earlyEur := float64(earlyC) / 100.0
+			liveEur := float64(li.wasCents) / 100.0
+			pct := math.Round((liveEur-earlyEur)/earlyEur*1000) / 10
+			anchors = append(anchors, LongTermAnchorItem{
+				SKU: sku, Title: li.title, Orders: sp.orders,
+				TotalSpendEur: math.Round(float64(sp.spendCents)) / 100.0,
+				EarliestDate: earlyD, EarliestEur: earlyEur, EarliestPack: earlyPk,
+				Price2020Eur: float64(c2020) / 100.0, Price2022Eur: float64(c2022) / 100.0,
+				LiveRegEur: liveEur, LivePack: li.pack, PctChange: pct,
+			})
+		}
+		stmtCC.Close()
+		sort.Slice(anchors, func(i, j int) bool {
+			if anchors[i].EarliestDate[:4] != anchors[j].EarliestDate[:4] {
+				return anchors[i].EarliestDate[:4] < anchors[j].EarliestDate[:4]
+			}
+			return anchors[i].TotalSpendEur > anchors[j].TotalSpendEur
+		})
+		if len(anchors) > 40 {
+			anchors = anchors[:40]
+		}
+		rep.LongTerm10YrAnchors = anchors
+	}
 
 	// Exact dated shrinkflation on items Josh actually bought (from external_size_changes, gross-vs-gross basis!).
 	allDatedShrink, err := loadDatedShrinkflation(db, "2022-01-01", 0)

@@ -14,6 +14,8 @@ enum ExternalSource {
   EXTERNAL_SOURCE_AHPRIJSINDEX_FULL = 6;
   EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS = 7;
   EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE = 8;
+  EXTERNAL_SOURCE_COMMONCRAWL_AH = 9;
+  EXTERNAL_SOURCE_WAYBACK_AH = 10;
 }
 
 // Lossless run-length-encoded historical price interval for one AH SKU from an external source.
