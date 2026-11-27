@@ -555,25 +555,19 @@ def normalize_ah_query(title: str, brand: str | None) -> str:
 
 
 def parse_vivino_search_html(body: str, limit: int = 5) -> list[dict[str, Any]]:
-    # Vivino search HTML renders wine cards containing /w/<id> links, wine names,
-    # winery/region links, average rating, and rating count.
+    """Parse Vivino's data-testid="wineCard" HTML blocks into structured candidates."""
     results: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
-    # Split on card boundaries or locate each wine link
-    card_pattern = re.compile(
-        r'<div[^>]+class="[^"]*default-wine-card[^"]*"[^>]*>(.*?)(?=<div[^>]+class="[^"]*default-wine-card|$)',
-        re.S,
-    )
-    cards = card_pattern.findall(body)
+    parts = body.split('data-testid="wineCard"')
+    cards = parts[1:] if len(parts) > 1 else []
     if not cards:
-        # Fallback: find wine links and grab surrounding window
         for m in re.finditer(r'href="((?:/[a-z]{2})?/[^"]+/w/(\d+)[^"]*)"', body):
             wid = int(m.group(2))
             if wid in seen_ids:
                 continue
             seen_ids.add(wid)
-            start = max(0, m.start() - 500)
-            end = min(len(body), m.end() + 2500)
+            start = max(0, m.start() - 400)
+            end = min(len(body), m.end() + 2600)
             cards.append(body[start:end])
             if len(cards) >= limit * 2:
                 break
@@ -590,35 +584,46 @@ def parse_vivino_search_html(body: str, limit: int = 5) -> list[dict[str, Any]]:
         rel_url = html.unescape(lm.group(1)).split("?")[0]
         full_url = "https://www.vivino.com" + rel_url
 
-        # Extract visible title text inside wine-card__name or link
-        tm = re.search(
-            r'class="[^"]*wine-card__name[^"]*"[^>]*>(.*?)</span>', chunk, re.S
-        ) or re.search(r'class="[^"]*header-smaller[^"]*"[^>]*>(.*?)</a>', chunk, re.S)
-        raw_title = re.sub(r"<[^>]+>", " ", tm.group(1)) if tm else ""
-        title = re.sub(r"\s+", " ", html.unescape(raw_title)).strip()
+        # Winery and wine/vintage labels from wineInfoVintage__truncate
+        truncs = [
+            re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t))).strip()
+            for t in re.findall(r'wineInfoVintage__truncate[^"]*"[^>]*>(.*?)</div>', chunk, re.S)
+        ]
+        winery = truncs[0] if len(truncs) >= 1 else None
+        wine_part = truncs[1] if len(truncs) >= 2 else None
+        title = " ".join(p for p in (winery, wine_part) if p).strip()
         if not title:
-            # Derive clean slug fallback
             slug_part = rel_url.rsplit("/w/", 1)[0].rsplit("/", 1)[-1]
             title = slug_part.replace("-", " ").title()
 
-        # Extract rating average & count
-        rm = re.search(r'average__number[^>]*>\s*([0-9][.,][0-9])\s*<', chunk)
+        # Region & country
+        reg_m = re.search(r'wineInfoLocation__regionAndCountry[^"]*"[^>]*>(.*?)</div>', chunk, re.S)
+        reg_txt = (
+            re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", reg_m.group(1)))).strip()
+            if reg_m
+            else None
+        )
+        region_only, country_only = reg_txt, None
+        if reg_txt and "," in reg_txt:
+            r_parts = [p.strip() for p in reg_txt.rsplit(",", 1)]
+            region_only, country_only = r_parts[0], r_parts[1]
+
+        # Average rating & rating count
+        rm = re.search(r'vivinoRating__averageValue[^"]*"[^>]*>\s*([0-9][.,][0-9])\s*<', chunk)
         rating = float(rm.group(1).replace(",", ".")) if rm else None
-        cm = re.search(r'micro[^>]*>\s*([0-9.,]+)\s*(?:ratings|beoordelingen)', chunk, re.I)
+        cm = re.search(r'vivinoRating__caption[^"]*"[^>]*>\s*([^<]+)<', chunk)
         rcnt = None
         if cm:
             digits = re.sub(r"[^0-9]", "", cm.group(1))
             rcnt = int(digits) if digits else None
 
-        # Extract region / country
-        reg_m = re.search(r'wine-card__region[^>]*>(.*?)</div>', chunk, re.S)
-        reg_txt = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", reg_m.group(1)))).strip() if reg_m else None
-
         results.append(
             {
                 "wine_id": wid,
+                "winery": winery,
                 "title": title,
-                "region": reg_txt,
+                "region": region_only,
+                "country": country_only,
                 "rating": rating,
                 "ratings_count": rcnt,
                 "url": full_url,
@@ -694,8 +699,10 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
                     upsert_wine(
                         conn,
                         wine_id=c["wine_id"],
+                        winery_name=c.get("winery"),
                         full_name=c["title"],
-                        region_name=c["region"],
+                        region_name=c.get("region"),
+                        country_name=c.get("country"),
                         vivino_url=c["url"],
                         seen_at=ts,
                     )
@@ -704,9 +711,10 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
                         INSERT INTO ah_vivino_candidates (
                             run_id, ah_product_id, ah_title, ah_brand, ah_category,
                             query_used, rank, vivino_wine_id, vivino_title,
-                            vivino_region, vivino_rating, vivino_ratings_count,
+                            vivino_winery, vivino_region, vivino_country,
+                            vivino_rating, vivino_ratings_count,
                             vivino_url, fetched_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             run_id,
@@ -718,7 +726,9 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
                             rank,
                             c["wine_id"],
                             c["title"],
-                            c["region"],
+                            c.get("winery"),
+                            c.get("region"),
+                            c.get("country"),
                             c["rating"],
                             c["ratings_count"],
                             c["url"],
