@@ -161,14 +161,14 @@ type BasketSeed struct {
 }
 
 type PublicBundle struct {
-	GeneratedAt   string                 `json:"generated_at"`
-	Today         string                 `json:"today"`
-	Epoch         string                 `json:"epoch"`
-	LiveCount     int                    `json:"live_count"`
-	CPI           []CPIMonth             `json:"cpi"`
-	DefaultBasket []BasketSeed           `json:"default_basket"`
-	Items         []CatalogItem          `json:"items"`
-	Shelves       map[string][]ShelfPeer `json:"shelves"`
+	GeneratedAt   string             `json:"generated_at"`
+	Today         string             `json:"today"`
+	Epoch         string             `json:"epoch"`
+	LiveCount     int                `json:"live_count"`
+	CPI           []CPIMonth         `json:"cpi"`
+	DefaultBasket []BasketSeed       `json:"default_basket"`
+	Items         []CatalogItem      `json:"items"`
+	Shelves       map[string][]int64 `json:"shelves"`
 }
 
 type PurchaseDot struct {
@@ -525,8 +525,8 @@ func ExportSite(db *sql.DB, opts Options) (*PublicBundle, *PersonalBundle, error
 		return nil, nil, fmt.Errorf("invalid today iso: %s", todayISO)
 	}
 
-	// 1. Load live AH food/grocery SKUs (online + in-store veg; exclude Gall & Gall / Etos).
-	items, bySKU, err := loadLiveCatalog(db)
+	// 1. Load live AH food/grocery SKUs (online + in-store veg; active-today Bonus only).
+	items, bySKU, err := loadLiveCatalog(db, todayISO)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -592,6 +592,13 @@ func ExportSite(db *sql.DB, opts Options) (*PublicBundle, *PersonalBundle, error
 	// 6. Compute same-shelf €/kg rankings & floor ratios across live AH items.
 	shelves := computeShelves(items)
 
+	nonFoodNewAisles := map[string]bool{
+		"Koken, tafelen, vrije tijd": true,
+		"Huisdier":                   true,
+		"Drogisterij":                true,
+		"Baby en kind":               true,
+		"Sport en dieetvoeding":      false,
+	}
 	// Attach size changes + new flags to live items.
 	for i := range items {
 		sku := items[i].SKU
@@ -600,7 +607,7 @@ func ExportSite(db *sql.DB, opts Options) (*PublicBundle, *PersonalBundle, error
 		}
 		if fs := firstSeenBySKU[sku]; fs != "" {
 			items[i].FirstSeen = fs
-			if fs >= "2026-10-01" {
+			if fs >= "2026-10-01" && !nonFoodNewAisles[items[i].Aisle] {
 				items[i].IsNew = true
 			}
 		}
@@ -692,7 +699,7 @@ func compactIntervals(ivs [][4]int, todayDay int) [][4]int {
 	return res
 }
 
-func loadLiveCatalog(db *sql.DB) ([]CatalogItem, map[int64]*CatalogItem, error) {
+func loadLiveCatalog(db *sql.DB, todayISO string) ([]CatalogItem, map[int64]*CatalogItem, error) {
 	rows, err := db.Query(`
 		SELECT
 			sku, title, COALESCE(brand,''), COALESCE(category,''), COALESCE(sales_unit_size,''),
@@ -753,8 +760,9 @@ func loadLiveCatalog(db *sql.DB) ([]CatalogItem, map[int64]*CatalogItem, error) 
 			ImageID:        imgID,
 			InStoreOnly:    chState == "IN_STORE_ONLY",
 		}
-		// Only surface genuine Bonus savings (never €0 Feestfavoriet badges).
-		if (promoElig == "PUBLIC" || promoElig == "ONLINE_ONLY") && effC > 0 && effC < regC {
+		// Only surface genuine ACTIVE-TODAY Bonus savings (never €0 Feestfavoriet badges or next-week promos).
+		activeToday := (bStart == "" || bStart <= todayISO) && (bEnd == "" || bEnd >= todayISO)
+		if activeToday && (promoElig == "PUBLIC" || promoElig == "ONLINE_ONLY") && effC > 0 && effC < regC {
 			effU := 0.0
 			if gq > 0 {
 				effU = round4((float64(effC) / 100.0) / gq)
@@ -939,7 +947,7 @@ func loadCPI(db *sql.DB) ([]CPIMonth, error) {
 	return out, rows.Err()
 }
 
-func computeShelves(items []CatalogItem) map[string][]ShelfPeer {
+func computeShelves(items []CatalogItem) map[string][]int64 {
 	type grpKey struct{ cat, ub string }
 	groups := make(map[grpKey][]int)
 	for i := range items {
@@ -950,7 +958,7 @@ func computeShelves(items []CatalogItem) map[string][]ShelfPeer {
 		groups[k] = append(groups[k], i)
 	}
 
-	shelves := make(map[string][]ShelfPeer, len(groups))
+	shelves := make(map[string][]int64, len(groups))
 	for k, idxs := range groups {
 		sort.Slice(idxs, func(a, b int) bool {
 			return items[idxs[a]].GrossUnitEur < items[idxs[b]].GrossUnitEur
@@ -964,28 +972,13 @@ func computeShelves(items []CatalogItem) map[string][]ShelfPeer {
 				items[idx].ShelfFloorRatio = round2(items[idx].GrossUnitEur / floor)
 			}
 		}
-		// Keep dominant unit basis per shelf category in shelves map.
+		// Keep dominant unit basis per shelf category with ALL peers (cheapest €/kg -> priciest) as compact SKU list.
 		if len(idxs) > len(shelves[k.cat]) {
-			limit := min(12, len(idxs))
-			peers := make([]ShelfPeer, 0, limit)
-			for _, idx := range idxs[:limit] {
-				it := items[idx]
-				p := ShelfPeer{
-					SKU:          it.SKU,
-					Title:        it.Title,
-					Pack:         it.Pack,
-					RegularCents: it.RegularCents,
-					GrossUnitEur: it.GrossUnitEur,
-					UnitBasis:    it.UnitBasis,
-				}
-				if it.Bonus != nil {
-					p.BonusCents = it.Bonus.EffCents
-					p.BonusLabel = it.Bonus.Label
-					p.MinQty = it.Bonus.MinQty
-				}
-				peers = append(peers, p)
+			skus := make([]int64, 0, len(idxs))
+			for _, idx := range idxs {
+				skus = append(skus, items[idx].SKU)
 			}
-			shelves[k.cat] = peers
+			shelves[k.cat] = skus
 		}
 	}
 	return shelves
@@ -1035,18 +1028,19 @@ func normTitle(s string) string {
 }
 
 type purchaseAcc struct {
-	sku        int64
-	title      string
-	units1y    float64
-	shops1y    map[string]bool
-	units2y    float64
-	shops2y    map[string]bool
-	totalUnits float64
-	totalShops map[string]bool
-	lastDay    int
-	lastPaidC  int
-	purchases  []PurchaseDot
-	byYear     map[int][]int // year -> unit paid cents
+	sku         int64
+	title       string
+	units1y     float64
+	shops1y     map[string]bool
+	units2y     float64
+	shops2y     map[string]bool
+	totalUnits  float64
+	totalShops  map[string]bool
+	lastDay     int
+	lastPaidC   int
+	purchases   []PurchaseDot
+	byYear      map[int][]int     // year -> unit paid cents
+	unitsByYear map[int]float64   // year -> total units bought
 }
 
 func buildPersonalBundle(
@@ -1059,7 +1053,7 @@ func buildPersonalBundle(
 	archiveBySKU map[int64][][3]int,
 	offersBySKU map[int64][][3]int,
 	cleanSizes map[int64][]SizeEvent,
-	shelves map[string][]ShelfPeer,
+	shelves map[string][]int64,
 ) (*PersonalBundle, error) {
 	// Build title -> []sku index from BOTH live products and historical external_price_intervals.
 	titleToSKUs := make(map[string][]int64, 40000)
@@ -1165,12 +1159,13 @@ func buildPersonalBundle(
 				t = it.Title
 			}
 			a = &purchaseAcc{
-				sku:        sku,
-				title:      t,
-				shops1y:    make(map[string]bool),
-				shops2y:    make(map[string]bool),
-				totalShops: make(map[string]bool),
-				byYear:     make(map[int][]int),
+				sku:         sku,
+				title:       t,
+				shops1y:     make(map[string]bool),
+				shops2y:     make(map[string]bool),
+				totalShops:  make(map[string]bool),
+				byYear:      make(map[int][]int),
+				unitsByYear: make(map[int]float64),
 			}
 			byKey[key] = a
 		}
@@ -1257,6 +1252,7 @@ func buildPersonalBundle(
 			a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: qty, PaidC: uc, Channel: "del"})
 			yr, _ := strconv.Atoi(r["date"][:4])
 			a.byYear[yr] = append(a.byYear[yr], uc)
+			a.unitsByYear[yr] += qty
 		}
 	}
 
@@ -1322,6 +1318,7 @@ func buildPersonalBundle(
 				}
 				a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: round2(qtyF), PaidC: uc, Channel: "pos"})
 				a.byYear[yr] = append(a.byYear[yr], uc)
+				a.unitsByYear[yr] += qtyF
 			}
 		}
 	}
@@ -1472,29 +1469,6 @@ func buildPersonalBundle(
 			}
 		}
 
-		// Ensure personal basket SKU appears in its shelf peer list if outside top 12 cheapest.
-		if it != nil && it.Category != "" && it.GrossUnitEur > 0 {
-			peers := shelves[it.Category]
-			found := false
-			for _, p := range peers {
-				if p.SKU == it.SKU {
-					found = true
-					break
-				}
-			}
-			if !found && len(peers) > 0 {
-				p := ShelfPeer{
-					SKU: it.SKU, Title: it.Title, Pack: it.Pack,
-					RegularCents: it.RegularCents, GrossUnitEur: it.GrossUnitEur, UnitBasis: it.UnitBasis,
-				}
-				if it.Bonus != nil {
-					p.BonusCents = it.Bonus.EffCents
-					p.BonusLabel = it.Bonus.Label
-					p.MinQty = it.Bonus.MinQty
-				}
-				shelves[it.Category] = append(peers, p)
-			}
-		}
 		entries = append(entries, e)
 	}
 
@@ -1512,7 +1486,30 @@ func buildPersonalBundle(
 		return entries[i].TotalUnits > entries[j].TotalUnits
 	})
 
-	// Compute receipt-chained year-by-year YoY price deltas (2021..2026) weighted by spend.
+	// Compute unit-spend-weighted year-by-year regular price deltas (2021..2026).
+	// For 2023..2026, prefer regular content-adjusted shelf prices at mid-year (Oct/Nov for 2026) so Bonus promos don't distort YoY.
+	shelfAtYear := func(sku int64, yr int) int {
+		ivs := weeklyBySKU[sku]
+		if len(ivs) == 0 {
+			return 0
+		}
+		iso := fmt.Sprintf("%d-07-01", yr)
+		if yr == 2022 {
+			iso = "2022-09-15"
+		} else if yr == 2026 {
+			iso = todayISO
+		}
+		d, ok := dayFromISO(iso)
+		if !ok {
+			return 0
+		}
+		_, adjC, found := intervalAt(ivs, d)
+		if found && adjC > 0 {
+			return adjC
+		}
+		return 0
+	}
+
 	var yoy []YoYDelta
 	for yr := 2021; yr <= 2026; yr++ {
 		var sumPrev, sumCurr float64
@@ -1521,8 +1518,19 @@ func buildPersonalBundle(
 			if a.sku <= 0 {
 				continue
 			}
-			p0 := medianInt(a.byYear[yr-1])
-			p1 := medianInt(a.byYear[yr])
+			uYr := a.unitsByYear[yr]
+			if uYr <= 0 {
+				continue
+			}
+			var p0, p1 int
+			if yr >= 2023 {
+				p0 = shelfAtYear(a.sku, yr-1)
+				p1 = shelfAtYear(a.sku, yr)
+			}
+			if p0 <= 0 || p1 <= 0 {
+				p0 = medianInt(a.byYear[yr-1])
+				p1 = medianInt(a.byYear[yr])
+			}
 			if p0 <= 0 || p1 <= 0 {
 				continue
 			}
@@ -1530,9 +1538,8 @@ func buildPersonalBundle(
 			if ratio > 2.5 || ratio < 0.4 {
 				continue
 			}
-			w := float64(len(a.byYear[yr]))
-			sumPrev += w * float64(p0)
-			sumCurr += w * float64(p1)
+			sumPrev += uYr * float64(p0)
+			sumCurr += uYr * float64(p1)
 			matched++
 		}
 		pct := 0.0
