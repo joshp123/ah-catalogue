@@ -38,6 +38,7 @@ func isoFromDay(d int) string {
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+func round6(v float64) float64 { return math.Round(v*1000000) / 1000000 }
 
 func unitShort(b ahv1.UnitBasis) string {
 	switch b {
@@ -399,8 +400,9 @@ func ComputeGrossUnitEur(regularCents int, salesUnitSize string) (grossQty float
 	if p.UnitBasis == ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED || p.NetQuantity <= 0 {
 		return 0, "", 0
 	}
-	u := (float64(regularCents) / 100.0) / p.NetQuantity
-	return round4(p.NetQuantity), unitShort(p.UnitBasis), round4(u)
+	gq := round6(p.NetQuantity)
+	u := (float64(regularCents) / 100.0) / gq
+	return gq, unitShort(p.UnitBasis), round4(u)
 }
 
 // ApplySizeAdjustments scales earlier interval prices by current_qty / old_qty across verified
