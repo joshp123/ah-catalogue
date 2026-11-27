@@ -21,6 +21,7 @@ import (
 	"github.com/joshp123/ah-catalogue/ah/internal/ahapi"
 	"github.com/joshp123/ah-catalogue/ah/internal/backfill"
 	"github.com/joshp123/ah-catalogue/ah/internal/coherence"
+	"github.com/joshp123/ah-catalogue/ah/internal/export"
 	"github.com/joshp123/ah-catalogue/ah/internal/receipts"
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
@@ -135,12 +136,39 @@ func main() {
 		gmailDB := fs.String("gmail-sqlite", "", "Read-only SQLite messages DB path (columns: id, time, from_address, subject, body)")
 		outLines := fs.String("out-lines", "", "Output TSV path for item lines")
 		outOrders := fs.String("out-orders", "", "Output TSV path for order summaries (including Bonusvoordeel)")
+		outBonus := fs.String("out-bonus", "", "Output TSV path for itemized Bonus/Premium/Miles lines")
 		_ = fs.Parse(args)
 		if *gmailDB == "" {
 			fmt.Fprintln(os.Stderr, "--gmail-sqlite is required")
 			os.Exit(2)
 		}
-		err = runParseAHEmails(*gmailDB, *outLines, *outOrders)
+		err = runParseAHEmails(*gmailDB, *outLines, *outOrders, *outBonus)
+
+	case "export-site":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		dbPath := fs.String("db", defaultDB, "SQLite DB path")
+		publicOut := fs.String("public-out", "", "Output path for public site JSON (zero PII)")
+		personalOut := fs.String("personal-out", "", "Optional output path for private personal basket JSON (strictly outside git)")
+		linesTSV := fs.String("lines-tsv", "", "Optional parsed delivery lines TSV")
+		ordersTSV := fs.String("orders-tsv", "", "Optional parsed delivery orders TSV")
+		bonusTSV := fs.String("bonus-tsv", "", "Optional parsed delivery bonus TSV")
+		posJSON := fs.String("pos-receipts-json", "", "Optional in-store POS kassabonnen JSON")
+		needsTSV := fs.String("needs-tsv", "", "Optional household staple needs TSV")
+		productsTSV := fs.String("products-tsv", "", "Optional household staple SKU mapping TSV")
+		todayISO := fs.String("today", "", "Override today ISO date (YYYY-MM-DD)")
+		_ = fs.Parse(args)
+		err = runExportSite(export.Options{
+			DBPath:          *dbPath,
+			PublicOut:       *publicOut,
+			PersonalOut:     *personalOut,
+			LinesTSV:        *linesTSV,
+			OrdersTSV:       *ordersTSV,
+			BonusTSV:        *bonusTSV,
+			POSReceiptsJSON: *posJSON,
+			NeedsTSV:        *needsTSV,
+			ProductsTSV:     *productsTSV,
+			TodayISO:        *todayISO,
+		})
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
@@ -554,6 +582,10 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 			if _, err := runner.ImportWaybackSKUs(ctx, skus); err != nil {
 				return err
 			}
+		case "cbs-cpi":
+			if _, err := runner.ImportCBSFoodCPI(ctx); err != nil {
+				return err
+			}
 		case "ahprijsindex-full":
 			if err := runner.ImportAhprijsindexFull(ctx, workers, includeHistorical, maxSKUs); err != nil {
 				return err
@@ -622,7 +654,7 @@ func runCoherence(dbPath, ordersTSV, ordersSummaryTSV, posReceiptsJSON string) e
 	return nil
 }
 
-func runParseAHEmails(gmailDB, outLines, outOrders string) error {
+func runParseAHEmails(gmailDB, outLines, outOrders, outBonus string) error {
 	orders, stats, err := receipts.ParseFromGmailSQLite(gmailDB)
 	if err != nil {
 		return err
@@ -632,7 +664,40 @@ func runParseAHEmails(gmailDB, outLines, outOrders string) error {
 			return err
 		}
 	}
+	if outBonus != "" {
+		if err := receipts.WriteBonusTSV(orders, outBonus); err != nil {
+			return err
+		}
+	}
 	jb, _ := json.MarshalIndent(stats, "", "  ")
+	fmt.Println(string(jb))
+	return nil
+}
+
+func runExportSite(opts export.Options) error {
+	st, err := store.Open(opts.DBPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	pub, pers, err := export.ExportSite(st.DB, opts)
+	if err != nil {
+		return err
+	}
+	summary := map[string]any{
+		"live_items":     pub.LiveCount,
+		"shelves":        len(pub.Shelves),
+		"cpi_months":     len(pub.CPI),
+		"default_basket": len(pub.DefaultBasket),
+	}
+	if pers != nil {
+		summary["personal_active"] = pers.ActiveCount
+		summary["personal_former"] = pers.FormerCount
+		summary["personal_windows"] = pers.Windows
+		summary["personal_yoy"] = pers.YoY
+		summary["personal_switches"] = len(pers.Switches)
+	}
+	jb, _ := json.MarshalIndent(summary, "", "  ")
 	fmt.Println(string(jb))
 	return nil
 }

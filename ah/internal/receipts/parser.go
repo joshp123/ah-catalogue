@@ -323,7 +323,13 @@ func ParseEmailBody(subject, emailTime, body string) (*ParsedOrder, error) {
 				continue
 			}
 			// Otherwise, this line is a product title (or wrapped continuation, or "+ Statiegeld").
-			pendingTitle = ln
+			if strings.HasPrefix(ln, "+") || strings.EqualFold(ln, "Statiegeld") {
+				pendingTitle = ln
+			} else if pendingTitle != "" && !strings.HasPrefix(pendingTitle, "+") && !strings.EqualFold(pendingTitle, "Statiegeld") {
+				pendingTitle = pendingTitle + " " + ln
+			} else {
+				pendingTitle = ln
+			}
 			continue
 		}
 
@@ -548,13 +554,19 @@ func WriteTSVs(orders []*ParsedOrder, linesPath, ordersPath string) error {
 		w.Comma = '\t'
 		_ = w.Write([]string{"date", "order_number", "product", "quantity", "unit_price", "line_total", "status", "email_kind"})
 		for _, ord := range orders {
+			status := "delivered"
+			if ord.EmailKind == "order_confirm" {
+				status = "confirmed"
+			} else if ord.EmailKind == "pakbon" {
+				status = "packed"
+			}
 			for _, ln := range ord.Lines {
 				_ = w.Write([]string{
 					ln.Date, ln.OrderNumber, ln.Product,
 					strconv.Itoa(ln.Quantity),
 					fmt.Sprintf("%.2f", float64(ln.UnitCents)/100.0),
 					fmt.Sprintf("%.2f", float64(ln.LineCents)/100.0),
-					"delivered", ln.EmailKind,
+					status, ln.EmailKind,
 				})
 			}
 		}
@@ -605,4 +617,48 @@ func WriteTSVs(orders []*ParsedOrder, linesPath, ordersPath string) error {
 		}
 	}
 	return nil
+}
+
+// ClassifyBonusKind categorizes an itemized discount label into premium_bio_terra, ah_miles, or bonus.
+func ClassifyBonusKind(product, promoLabel string) string {
+	s := strings.ToLower(product + " " + promoLabel)
+	switch {
+	case strings.Contains(s, "premium") || strings.Contains(s, "bio ") || strings.Contains(s, "terra "):
+		if strings.Contains(s, "premium") || strings.Contains(s, "10%") {
+			return "premium_bio_terra"
+		}
+	case strings.Contains(s, "miles"):
+		return "ah_miles"
+	}
+	return "bonus"
+}
+
+// WriteBonusTSV writes itemized Bonus / Premium / AH Miles discount lines to a TSV file.
+func WriteBonusTSV(orders []*ParsedOrder, bonusPath string) error {
+	if bonusPath == "" {
+		return nil
+	}
+	f, err := os.Create(bonusPath)
+	if err != nil {
+		return err
+	}
+	w := csv.NewWriter(f)
+	w.Comma = '\t'
+	_ = w.Write([]string{"date", "order_number", "product", "discount_eur", "promo_label", "kind"})
+	for _, ord := range orders {
+		for _, bl := range ord.BonusLines {
+			_ = w.Write([]string{
+				bl.Date, bl.OrderNumber, bl.Product,
+				fmt.Sprintf("%.2f", float64(bl.DiscountCents)/100.0),
+				bl.PromoLabel,
+				ClassifyBonusKind(bl.Product, bl.PromoLabel),
+			})
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

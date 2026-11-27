@@ -35,6 +35,7 @@ const (
 	ExternalSource_EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE     ExternalSource = 8
 	ExternalSource_EXTERNAL_SOURCE_COMMONCRAWL_AH             ExternalSource = 9
 	ExternalSource_EXTERNAL_SOURCE_WAYBACK_AH                 ExternalSource = 10
+	ExternalSource_EXTERNAL_SOURCE_CBS_CPI                    ExternalSource = 11
 )
 
 // Enum value maps for ExternalSource.
@@ -51,6 +52,7 @@ var (
 		8:  "EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE",
 		9:  "EXTERNAL_SOURCE_COMMONCRAWL_AH",
 		10: "EXTERNAL_SOURCE_WAYBACK_AH",
+		11: "EXTERNAL_SOURCE_CBS_CPI",
 	}
 	ExternalSource_value = map[string]int32{
 		"EXTERNAL_SOURCE_UNSPECIFIED":                0,
@@ -64,6 +66,7 @@ var (
 		"EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE":     8,
 		"EXTERNAL_SOURCE_COMMONCRAWL_AH":             9,
 		"EXTERNAL_SOURCE_WAYBACK_AH":                 10,
+		"EXTERNAL_SOURCE_CBS_CPI":                    11,
 	}
 )
 
@@ -501,6 +504,83 @@ func (x *ExternalSizeChange) GetBrand() string {
 	return ""
 }
 
+// Monthly Dutch CPI benchmark observation from CBS StatLine (e.g. 86141NED, CPI011000 Food, 2025=100).
+type ExternalCPIMonth struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TableId       string                 `protobuf:"bytes,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`                // e.g. "86141NED"
+	CategoryCode  string                 `protobuf:"bytes,2,opt,name=category_code,json=categoryCode,proto3" json:"category_code,omitempty"` // e.g. "CPI011000"
+	Month         string                 `protobuf:"bytes,3,opt,name=month,proto3" json:"month,omitempty"`                                   // YYYY-MM
+	IndexValue    float64                `protobuf:"fixed64,4,opt,name=index_value,json=indexValue,proto3" json:"index_value,omitempty"`     // 2025=100
+	YoyPct        float64                `protobuf:"fixed64,5,opt,name=yoy_pct,json=yoyPct,proto3" json:"yoy_pct,omitempty"`                 // Official CBS year-on-year % change (JaarmutatieCPI_5)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExternalCPIMonth) Reset() {
+	*x = ExternalCPIMonth{}
+	mi := &file_ah_v1_external_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExternalCPIMonth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExternalCPIMonth) ProtoMessage() {}
+
+func (x *ExternalCPIMonth) ProtoReflect() protoreflect.Message {
+	mi := &file_ah_v1_external_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExternalCPIMonth.ProtoReflect.Descriptor instead.
+func (*ExternalCPIMonth) Descriptor() ([]byte, []int) {
+	return file_ah_v1_external_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ExternalCPIMonth) GetTableId() string {
+	if x != nil {
+		return x.TableId
+	}
+	return ""
+}
+
+func (x *ExternalCPIMonth) GetCategoryCode() string {
+	if x != nil {
+		return x.CategoryCode
+	}
+	return ""
+}
+
+func (x *ExternalCPIMonth) GetMonth() string {
+	if x != nil {
+		return x.Month
+	}
+	return ""
+}
+
+func (x *ExternalCPIMonth) GetIndexValue() float64 {
+	if x != nil {
+		return x.IndexValue
+	}
+	return 0
+}
+
+func (x *ExternalCPIMonth) GetYoyPct() float64 {
+	if x != nil {
+		return x.YoyPct
+	}
+	return 0
+}
+
 var File_ah_v1_external_proto protoreflect.FileDescriptor
 
 const file_ah_v1_external_proto_rawDesc = "" +
@@ -556,7 +636,14 @@ const file_ah_v1_external_proto_rawDesc = "" +
 	"\x10detection_method\x18\t \x01(\tR\x0fdetectionMethod\x12\x14\n" +
 	"\x05title\x18\n" +
 	" \x01(\tR\x05title\x12\x14\n" +
-	"\x05brand\x18\v \x01(\tR\x05brand*\xbb\x03\n" +
+	"\x05brand\x18\v \x01(\tR\x05brand\"\xa2\x01\n" +
+	"\x10ExternalCPIMonth\x12\x19\n" +
+	"\btable_id\x18\x01 \x01(\tR\atableId\x12#\n" +
+	"\rcategory_code\x18\x02 \x01(\tR\fcategoryCode\x12\x14\n" +
+	"\x05month\x18\x03 \x01(\tR\x05month\x12\x1f\n" +
+	"\vindex_value\x18\x04 \x01(\x01R\n" +
+	"indexValue\x12\x17\n" +
+	"\ayoy_pct\x18\x05 \x01(\x01R\x06yoyPct*\xd8\x03\n" +
 	"\x0eExternalSource\x12\x1f\n" +
 	"\x1bEXTERNAL_SOURCE_UNSPECIFIED\x10\x00\x12.\n" +
 	"*EXTERNAL_SOURCE_MEALIESHOPPER_AHPRIJSINDEX\x10\x01\x12(\n" +
@@ -569,7 +656,8 @@ const file_ah_v1_external_proto_rawDesc = "" +
 	"&EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE\x10\b\x12\"\n" +
 	"\x1eEXTERNAL_SOURCE_COMMONCRAWL_AH\x10\t\x12\x1e\n" +
 	"\x1aEXTERNAL_SOURCE_WAYBACK_AH\x10\n" +
-	"B\x83\x01\n" +
+	"\x12\x1b\n" +
+	"\x17EXTERNAL_SOURCE_CBS_CPI\x10\vB\x83\x01\n" +
 	"\tcom.ah.v1B\rExternalProtoP\x01Z2github.com/joshp123/ah-catalogue/ah/gen/ah/v1;ahv1\xa2\x02\x03AXX\xaa\x02\x05Ah.V1\xca\x02\x05Ah\\V1\xe2\x02\x11Ah\\V1\\GPBMetadata\xea\x02\x06Ah::V1b\x06proto3"
 
 var (
@@ -585,17 +673,18 @@ func file_ah_v1_external_proto_rawDescGZIP() []byte {
 }
 
 var file_ah_v1_external_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ah_v1_external_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_ah_v1_external_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_ah_v1_external_proto_goTypes = []any{
 	(ExternalSource)(0),           // 0: ah.v1.ExternalSource
 	(*ExternalPriceInterval)(nil), // 1: ah.v1.ExternalPriceInterval
 	(*ExternalOffer)(nil),         // 2: ah.v1.ExternalOffer
 	(*ExternalSizeChange)(nil),    // 3: ah.v1.ExternalSizeChange
-	(UnitBasis)(0),                // 4: ah.v1.UnitBasis
+	(*ExternalCPIMonth)(nil),      // 4: ah.v1.ExternalCPIMonth
+	(UnitBasis)(0),                // 5: ah.v1.UnitBasis
 }
 var file_ah_v1_external_proto_depIdxs = []int32{
 	0, // 0: ah.v1.ExternalPriceInterval.source:type_name -> ah.v1.ExternalSource
-	4, // 1: ah.v1.ExternalPriceInterval.unit_basis:type_name -> ah.v1.UnitBasis
+	5, // 1: ah.v1.ExternalPriceInterval.unit_basis:type_name -> ah.v1.UnitBasis
 	0, // 2: ah.v1.ExternalOffer.source:type_name -> ah.v1.ExternalSource
 	0, // 3: ah.v1.ExternalSizeChange.source:type_name -> ah.v1.ExternalSource
 	4, // [4:4] is the sub-list for method output_type
@@ -617,7 +706,7 @@ func file_ah_v1_external_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ah_v1_external_proto_rawDesc), len(file_ah_v1_external_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

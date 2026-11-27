@@ -16,6 +16,7 @@ enum ExternalSource {
   EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE = 8;
   EXTERNAL_SOURCE_COMMONCRAWL_AH = 9;
   EXTERNAL_SOURCE_WAYBACK_AH = 10;
+  EXTERNAL_SOURCE_CBS_CPI = 11;
 }
 
 // Lossless run-length-encoded historical price interval for one AH SKU from an external source.
@@ -65,4 +66,13 @@ message ExternalSizeChange {
   string detection_method = 9; // e.g. "size_history", "within_sku", "sku_swap"
   string title = 10;
   string brand = 11;
+}
+
+// Monthly Dutch CPI benchmark observation from CBS StatLine (e.g. 86141NED, CPI011000 Food, 2025=100).
+message ExternalCPIMonth {
+  string table_id = 1;      // e.g. "86141NED"
+  string category_code = 2; // e.g. "CPI011000"
+  string month = 3;         // YYYY-MM
+  double index_value = 4;   // 2025=100
+  double yoy_pct = 5;       // Official CBS year-on-year % change (JaarmutatieCPI_5)
 }

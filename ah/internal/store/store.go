@@ -277,6 +277,16 @@ CREATE TABLE IF NOT EXISTS ahprijsindex_fetch_log (
   size_changes_count INTEGER NOT NULL DEFAULT 0,
   error TEXT
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS external_cpi_monthly (
+  table_id TEXT NOT NULL,
+  category_code TEXT NOT NULL,
+  month TEXT NOT NULL,
+  index_value REAL NOT NULL,
+  yoy_pct REAL,
+  proto_bytes BLOB NOT NULL,
+  PRIMARY KEY (table_id, category_code, month)
+) STRICT;
 `
 
 type Store struct {
