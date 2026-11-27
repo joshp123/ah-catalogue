@@ -426,7 +426,22 @@ func loadDatedShrinkflation(db *sql.DB, minDate string, limit int) ([]DatedShrin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	type rawSC struct {
+		src, title, cdate, oldS, newS string
+		sku                           int64
+		pChange                       int
+		uPct                          float64
+	}
+	var rawList []rawSC
+	for rows.Next() {
+		var r rawSC
+		if err := rows.Scan(&r.src, &r.sku, &r.title, &r.cdate, &r.oldS, &r.newS, &r.pChange, &r.uPct); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rawList = append(rawList, r)
+	}
+	rows.Close()
 
 	stmtBefore, _ := db.Prepare(`SELECT price_cents FROM external_price_intervals WHERE source = 'ahprijsindex_full' AND sku = ? AND valid_from < ? ORDER BY valid_until DESC LIMIT 1`)
 	defer func() {
@@ -442,14 +457,8 @@ func loadDatedShrinkflation(db *sql.DB, minDate string, limit int) ([]DatedShrin
 	}()
 
 	var out []DatedShrinkCase
-	for rows.Next() {
-		var src, title, cdate, oldS, newS string
-		var sku int64
-		var pChange int
-		var uPct float64
-		if err := rows.Scan(&src, &sku, &title, &cdate, &oldS, &newS, &pChange, &uPct); err != nil {
-			return nil, err
-		}
+	for _, r := range rawList {
+		src, sku, title, cdate, oldS, newS, pChange, uPct := r.src, r.sku, r.title, r.cdate, r.oldS, r.newS, r.pChange, r.uPct
 		pOld := pack.ParsePack(oldS, "", "", "", "")
 		pNew := pack.ParsePack(newS, "", "", "", "")
 		if pOld.UnitBasis == ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED || pOld.UnitBasis != pNew.UnitBasis || pOld.NetQuantity <= 0 || pNew.NetQuantity <= 0 {
