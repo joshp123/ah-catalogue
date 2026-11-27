@@ -175,7 +175,8 @@ type PurchaseDot struct {
 	Day     int     `json:"d"`
 	Qty     float64 `json:"q"`
 	PaidC   int     `json:"c"`
-	Channel string  `json:"ch"` // "del" or "pos"
+	Channel string  `json:"ch"`          // "del" or "pos"
+	Ord     int     `json:"o,omitempty"` // distinct shop/order index
 }
 
 type SwitchNote struct {
@@ -972,14 +973,12 @@ func computeShelves(items []CatalogItem) map[string][]int64 {
 				items[idx].ShelfFloorRatio = round2(items[idx].GrossUnitEur / floor)
 			}
 		}
-		// Keep dominant unit basis per shelf category with ALL peers (cheapest €/kg -> priciest) as compact SKU list.
-		if len(idxs) > len(shelves[k.cat]) {
-			skus := make([]int64, 0, len(idxs))
-			for _, idx := range idxs {
-				skus = append(skus, items[idx].SKU)
-			}
-			shelves[k.cat] = skus
+		// Key strictly by category|unit_basis so kg, L, and pc items never mix on the same shelf ladder.
+		skus := make([]int64, 0, len(idxs))
+		for _, idx := range idxs {
+			skus = append(skus, items[idx].SKU)
 		}
+		shelves[k.cat+"|"+k.ub] = skus
 	}
 	return shelves
 }
@@ -1177,6 +1176,15 @@ func buildPersonalBundle(
 	delOrders := make(map[string]bool)
 	confOrders := make(map[string]bool)
 	posOrders := make(map[string]bool)
+	orderIndex := make(map[string]int)
+	getOrderIdx := func(id string) int {
+		if idx, ok := orderIndex[id]; ok {
+			return idx
+		}
+		idx := len(orderIndex) + 1
+		orderIndex[id] = idx
+		return idx
+	}
 	yearGross := make(map[int]float64)
 	yearBonus := make(map[int]float64)
 	yearShops := make(map[int]map[string]bool)
@@ -1249,7 +1257,7 @@ func buildPersonalBundle(
 				a.lastDay = d
 				a.lastPaidC = uc
 			}
-			a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: qty, PaidC: uc, Channel: "del"})
+			a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: qty, PaidC: uc, Channel: "del", Ord: getOrderIdx(ordID)})
 			yr, _ := strconv.Atoi(r["date"][:4])
 			a.byYear[yr] = append(a.byYear[yr], uc)
 			a.unitsByYear[yr] += qty
@@ -1316,7 +1324,7 @@ func buildPersonalBundle(
 					a.lastDay = d
 					a.lastPaidC = uc
 				}
-				a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: round2(qtyF), PaidC: uc, Channel: "pos"})
+				a.purchases = append(a.purchases, PurchaseDot{Day: d, Qty: round2(qtyF), PaidC: uc, Channel: "pos", Ord: getOrderIdx(txID)})
 				a.byYear[yr] = append(a.byYear[yr], uc)
 				a.unitsByYear[yr] += qtyF
 			}
@@ -1352,6 +1360,35 @@ func buildPersonalBundle(
 		}
 	}
 
+	// Load discontinued / non-live catalog metadata for historical purchases so 2017-2025 views include all bought items.
+	extraBySKU := make(map[int64]CatalogItem)
+	discRows, err := db.Query(`
+		SELECT sku, title, COALESCE(brand,''), COALESCE(category,''), COALESCE(sales_unit_size,''),
+		       price_now_cents, price_was_cents, COALESCE(primary_image_id,'')
+		FROM product_current
+		WHERE active = 0 OR channel_state NOT IN ('ORDERABLE_ONLINE', 'IN_STORE_ONLY')
+	`)
+	if err == nil {
+		for discRows.Next() {
+			var sku int64
+			var title, brand, cat, pk, imgID string
+			var nowC, wasC int
+			if discRows.Scan(&sku, &title, &brand, &cat, &pk, &nowC, &wasC, &imgID) == nil {
+				regC := wasC
+				if regC <= 0 {
+					regC = nowC
+				}
+				gq, ub, gu := ComputeGrossUnitEur(regC, pk)
+				aisle, shelf := splitCategory(cat)
+				extraBySKU[sku] = CatalogItem{
+					SKU: sku, Title: title, Brand: brand, Category: cat, Aisle: aisle, Shelf: shelf,
+					Pack: pk, GrossQty: gq, UnitBasis: ub, RegularCents: regC, GrossUnitEur: gu, ImageID: imgID,
+				}
+			}
+		}
+		discRows.Close()
+	}
+
 	// Build personal entries and compute window summaries strictly on matched active staples.
 	t1Y := todayDay - 365
 	t22, _ := dayFromISO("2022-09-01")
@@ -1359,6 +1396,8 @@ func buildPersonalBundle(
 	t20End, _ := dayFromISO("2020-12-31")
 
 	var entries []PersonalEntry
+	var extraItems []CatalogItem
+	extraAdded := make(map[int64]bool)
 	var w1Now, w1Then, w1TotalSpend float64
 	var w22Now, w22Then, w22TotalSpend float64
 	var w20Now, w20Then, w20TotalSpend float64
@@ -1372,9 +1411,24 @@ func buildPersonalBundle(
 		}
 		u1 := round2(a.units1y)
 		active := u1 > 0 && it != nil && nowC > 0
-		former := !active && a.totalUnits >= 3
+		former := !active && a.totalUnits >= 1
 		if !active && !former {
 			continue
+		}
+		if it == nil && a.sku > 0 && !extraAdded[a.sku] {
+			extraAdded[a.sku] = true
+			if ex, ok := extraBySKU[a.sku]; ok {
+				extraItems = append(extraItems, ex)
+			} else {
+				// Fallback minimal metadata for pre-2022 discontinued SKUs not in product_current.
+				lastC := a.lastPaidC
+				if ivs := weeklyBySKU[a.sku]; len(ivs) > 0 {
+					lastC = ivs[len(ivs)-1][2]
+				}
+				extraItems = append(extraItems, CatalogItem{
+					SKU: a.sku, Title: a.title, RegularCents: lastC,
+				})
+			}
 		}
 		if active {
 			activeCnt++
@@ -1385,7 +1439,22 @@ func buildPersonalBundle(
 			formerCnt++
 		}
 
-		sort.Slice(a.purchases, func(i, j int) bool { return a.purchases[i].Day < a.purchases[j].Day })
+		// Filter pre-2022 title-collision outlier dots (>2.2x or <0.42x earliest verified shelf price).
+		refC := 0
+		if ivs := weeklyBySKU[a.sku]; len(ivs) > 0 {
+			refC = ivs[0][2]
+		}
+		var cleanPurchases []PurchaseDot
+		for _, p := range a.purchases {
+			if p.Day < t22 && refC > 0 && p.PaidC > 0 {
+				r := float64(p.PaidC) / float64(refC)
+				if r > 2.2 || r < 0.42 {
+					continue
+				}
+			}
+			cleanPurchases = append(cleanPurchases, p)
+		}
+		sort.Slice(cleanPurchases, func(i, j int) bool { return cleanPurchases[i].Day < cleanPurchases[j].Day })
 		e := PersonalEntry{
 			SKU:         a.sku,
 			Title:       a.title,
@@ -1401,7 +1470,7 @@ func buildPersonalBundle(
 			AnnualSpend: round2(u1 * float64(nowC) / 100.0),
 			LastBought:  isoFromDay(a.lastDay),
 			LastPaidC:   a.lastPaidC,
-			Purchases:   a.purchases,
+			Purchases:   cleanPurchases,
 			Intervals:   weeklyBySKU[a.sku],
 			Archive:     archiveBySKU[a.sku],
 			Offers:      offersBySKU[a.sku],
@@ -1590,9 +1659,10 @@ func buildPersonalBundle(
 			"2022": mkWin("2022", "2022-09-01", w22Now, w22Then, w22TotalSpend, w22Matched, activeCnt),
 			"2020": mkWin("2020", "2020-07-01", w20Now, w20Then, w20TotalSpend, w20Matched, activeCnt),
 		},
-		YoY:      yoy,
-		Switches: switches,
-		Entries:  entries,
+		YoY:        yoy,
+		Switches:   switches,
+		Entries:    entries,
+		ExtraItems: extraItems,
 	}, nil
 }
 
