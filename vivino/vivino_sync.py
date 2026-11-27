@@ -686,7 +686,17 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
         r[0]
         for r in conn.execute("SELECT DISTINCT ah_product_id FROM ah_vivino_candidates").fetchall()
     }
-    todo = [w for w in ah_wines if args.force or w["id"] not in already_fetched]
+    already_settled = {
+        r[0]
+        for r in conn.execute(
+            "SELECT ah_product_id FROM current_ah_vivino_matches WHERE match_status IN ('matched', 'private_label')"
+        ).fetchall()
+    }
+    todo = [
+        w
+        for w in ah_wines
+        if args.force or (w["id"] not in already_fetched and w["id"] not in already_settled)
+    ]
     if args.limit:
         todo = todo[: args.limit]
     run_id = start_run(conn, "ah_candidates", f"{len(todo)}/{len(ah_wines)} AH wines")
@@ -694,6 +704,13 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
     cand_added = 0
     try:
         for idx, w in enumerate(todo, 1):
+            if not args.force:
+                m_row = conn.execute(
+                    "SELECT match_status FROM current_ah_vivino_matches WHERE ah_product_id = ?",
+                    (w["id"],),
+                ).fetchone()
+                if m_row and m_row["match_status"] in ("matched", "private_label"):
+                    continue
             q = normalize_ah_query(w["title"], w.get("brand"))
             url = "https://www.vivino.com/search/wines?q=" + urllib.parse.quote(q)
             try:
@@ -730,6 +747,18 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
                         vivino_url=c["url"],
                         seen_at=ts,
                     )
+                    if c.get("rating") is not None and should_append_observation(
+                        conn, c["wine_id"], "SEARCH", c["rating"], c.get("ratings_count"), None
+                    ):
+                        conn.execute(
+                            """
+                            INSERT INTO vivino_observations (
+                                run_id, wine_id, source, market_country, observed_at,
+                                rating_avg, ratings_count
+                            ) VALUES (?, ?, 'vivino_search', 'SEARCH', ?, ?, ?)
+                            """,
+                            (run_id, c["wine_id"], ts, c["rating"], c.get("ratings_count")),
+                        )
                     conn.execute(
                         """
                         INSERT INTO ah_vivino_candidates (
@@ -774,6 +803,52 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
         conn.commit()
         finish_run(conn, run_id, "error", seen, cand_added, str(e))
         raise
+
+
+def cmd_import_matches(args: argparse.Namespace) -> None:
+    conn = connect_db(args.db)
+    rows = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    ts = utcnow()
+    inserted = 0
+    skipped = 0
+    for item in rows:
+        sku = int(item["sku"])
+        status = str(item["match_status"])
+        wid = item.get("vivino_wine_id")
+        if wid is not None:
+            wid = int(wid)
+            exists = conn.execute("SELECT 1 FROM vivino_wines WHERE wine_id = ?", (wid,)).fetchone()
+            if not exists:
+                skipped += 1
+                continue
+        if status not in ("matched", "unmatched", "ambiguous", "private_label"):
+            skipped += 1
+            continue
+        cur = conn.execute(
+            "SELECT vivino_wine_id, match_status FROM current_ah_vivino_matches WHERE ah_product_id = ?",
+            (sku,),
+        ).fetchone()
+        if cur and cur["match_status"] == status and cur["vivino_wine_id"] == wid:
+            continue
+        conn.execute(
+            """
+            INSERT INTO ah_vivino_matches (
+                ah_product_id, vivino_wine_id, match_status, confidence, method, reason, matched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sku,
+                wid,
+                status,
+                float(item["confidence"]) if item.get("confidence") is not None else None,
+                args.method,
+                item.get("reason"),
+                ts,
+            ),
+        )
+        inserted += 1
+    conn.commit()
+    print(json.dumps({"status": "ok", "inserted": inserted, "skipped": skipped, "total_input": len(rows)}))
 
 
 def cmd_fetch_tastes(args: argparse.Namespace) -> None:
@@ -1096,6 +1171,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--max-pages-per-slice", type=int, default=90, help="Safety page cap per price slice")
     p_exp.add_argument("--force", action="store_true", help="Re-crawl completed checkpoints")
 
+    p_imp = sub.add_parser("import-matches", help="Append verified AH->Vivino match JSON")
+    p_imp.add_argument("--input", required=True, help="Path to JSON array of matches")
+    p_imp.add_argument("--method", default="hydrogen_agent", help="Match method tag")
+
     return p
 
 
@@ -1117,6 +1196,8 @@ def main() -> None:
         if args.countries.upper() == "ALL":
             args.countries = ",".join(GLOBAL_MARKETS)
         cmd_crawl_explore(args)
+    elif args.cmd == "import-matches":
+        cmd_import_matches(args)
 
 
 if __name__ == "__main__":
