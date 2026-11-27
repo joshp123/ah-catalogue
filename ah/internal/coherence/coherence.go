@@ -647,7 +647,7 @@ func compareOrdersTSV(db *sql.DB, path, summaryPath string, sources []string) (*
 	}
 
 	rows, err := db.Query(`
-		SELECT sku, title, COALESCE(main_category, ''), price_was_cents, COALESCE(regular_unit_price_eur, 0), COALESCE(unit_basis, ''), COALESCE(sales_unit_size, '')
+		SELECT sku, title, COALESCE(category, ''), price_was_cents, COALESCE(regular_unit_price_eur, 0), COALESCE(unit_basis, ''), COALESCE(sales_unit_size, '')
 		FROM product_current
 		ORDER BY active DESC, CASE WHEN shop_type = 'AH' THEN 0 ELSE 1 END, is_orderable DESC, sku ASC
 	`)
