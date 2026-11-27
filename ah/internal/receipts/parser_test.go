@@ -4,17 +4,18 @@ import "testing"
 
 func TestParseDeliverySlip2026(t *testing.T) {
 	body := `
-Jouw bestelling: 999000001
+Bestelnummer: 999000001
 Bezorging op donderdag 15 januari 2026 tussen 15:00 en 17:00 uur
 Jouw bestelling
-Boodschappen 3    10.55
+Boodschappen 4    20.23
 Bonusvoordeel    -2.50
 Overig totaal    0.35
-Totaal    8.40
+Totaal    18.08
 
 Wat zit er in jouw bestelling?
-Boodschappen 3    Aantal    Prijs    Totaal
+Boodschappen 4    Aantal    Prijs    Totaal
 AH Mozzarella    3    0.85    2.55
+AH Scharrel kippenbouten    1    gew.    9.68
 Dr. Oetker Ristorante pizza    2    4.00    8.00
 Bonusvoordeel
 Dr. Oetker Ristorante pizza    -2.50
@@ -27,7 +28,7 @@ Overig totaal    0.35
 	if ord.OrderNumber != "999000001" || ord.DeliveryDate != "2026-01-15" {
 		t.Fatalf("got order=%s date=%s", ord.OrderNumber, ord.DeliveryDate)
 	}
-	if len(ord.Lines) != 2 || ord.ComputedLinesC != 1055 || ord.BonusTotalC != 250 {
+	if len(ord.Lines) != 3 || ord.ComputedLinesC != 2023 || ord.BonusTotalC != 250 {
 		t.Fatalf("unexpected parse: lines=%d computed=%d bonus=%d", len(ord.Lines), ord.ComputedLinesC, ord.BonusTotalC)
 	}
 }

@@ -72,13 +72,13 @@ var dutchMonths = map[string]int{
 }
 
 var (
-	reOrderNo    = regexp.MustCompile(`(?i)(?:uw|jouw)\s+bestelling\s*:\s*(\d{5,12})`)
+	reOrderNo    = regexp.MustCompile(`(?i)(?:(?:uw|jouw)\s+bestelling|bestelnummer)\s*:\s*(\d{5,12})`)
 	reOrderNoURL = regexp.MustCompile(`(?i)(?:orderNo=|mijnbestellingen/)(\d{5,12})`)
 	reDutchDate  = regexp.MustCompile(`(?i)(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)\s+(\d{1,2})\s+(januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)\s+(20\d{2})`)
-	// Single-line item: "AH Mozzarella    3    0.85    2.55" or tab-separated
-	reSingleLineItem = regexp.MustCompile(`^(.+?)(?:\t|\s{2,})(\d+)\s+(\d+[.,]\d{2})\s+(\d+[.,]\d{2})$`)
-	// Multi-line numbers line: "1  0.79  0.79"
-	reQtyPriceTotal = regexp.MustCompile(`^(\d+)\s+(\d+[.,]\d{2})\s+(\d+[.,]\d{2})$`)
+	// Single-line item: "AH Mozzarella    3    0.85    2.55" or variable-weight "AH Kippenbouten    1    gew.    9.68"
+	reSingleLineItem = regexp.MustCompile(`^(.+?)(?:\t|\s{2,})(\d+)\s+(\d+[.,]\d{2}|gew\.?)\s+(\d+[.,]\d{2})$`)
+	// Multi-line numbers line: "1  0.79  0.79" or "1  gew.  9.68"
+	reQtyPriceTotal = regexp.MustCompile(`^(\d+)\s+(\d+[.,]\d{2}|gew\.?)\s+(\d+[.,]\d{2})$`)
 	// Pure euro amount line: "10.77" or "-13.30" or "€ 126.57"
 	reAmountOnly = regexp.MustCompile(`^(?:€\s*)?(-?\d+[.,]\d{2})$`)
 	// Inline subtotal / bonus: "Boodschappen 23    92.35", "Bonusvoordeel    -13.30", "Subtotaal boodschappen   84.18"
@@ -275,13 +275,16 @@ func ParseEmailBody(subject, emailTime, body string) (*ParsedOrder, error) {
 				pendingTitle = ""
 				continue
 			}
-			// Single-line item? ("AH Mozzarella    3    0.85    2.55")
+			// Single-line item? ("AH Mozzarella    3    0.85    2.55" or "AH Kippenbouten    1    gew.    9.68")
 			if m := reSingleLineItem.FindStringSubmatch(ln); m != nil {
 				title := strings.TrimSpace(m[1])
 				qty, _ := strconv.Atoi(m[2])
-				uc := parseCents(m[3])
 				lc := parseCents(m[4])
-				if !strings.HasPrefix(title, "+") && !strings.EqualFold(title, "Statiegeld") && uc > 0 && qty > 0 {
+				uc := parseCents(m[3])
+				if uc == 0 && lc > 0 && qty > 0 {
+					uc = int(math.Round(float64(lc) / float64(qty)))
+				}
+				if !strings.HasPrefix(title, "+") && !strings.EqualFold(title, "Statiegeld") && lc > 0 && qty > 0 {
 					ord.Lines = append(ord.Lines, ParsedLine{
 						OrderNumber: ord.OrderNumber,
 						Date:        ord.DeliveryDate,
@@ -299,9 +302,12 @@ func ParseEmailBody(subject, emailTime, body string) (*ParsedOrder, error) {
 			// Multi-line numbers row following a title?
 			if m := reQtyPriceTotal.FindStringSubmatch(ln); m != nil && pendingTitle != "" {
 				qty, _ := strconv.Atoi(m[1])
-				uc := parseCents(m[2])
 				lc := parseCents(m[3])
-				if !strings.HasPrefix(pendingTitle, "+") && !strings.EqualFold(pendingTitle, "Statiegeld") && uc > 0 && qty > 0 {
+				uc := parseCents(m[2])
+				if uc == 0 && lc > 0 && qty > 0 {
+					uc = int(math.Round(float64(lc) / float64(qty)))
+				}
+				if !strings.HasPrefix(pendingTitle, "+") && !strings.EqualFold(pendingTitle, "Statiegeld") && lc > 0 && qty > 0 {
 					ord.Lines = append(ord.Lines, ParsedLine{
 						OrderNumber: ord.OrderNumber,
 						Date:        ord.DeliveryDate,
