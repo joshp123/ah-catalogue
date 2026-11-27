@@ -1,0 +1,82 @@
+package receipts
+
+import "testing"
+
+func TestParseDeliverySlip2026(t *testing.T) {
+	body := `
+Jouw bestelling: 999000001
+Bezorging op donderdag 15 januari 2026 tussen 15:00 en 17:00 uur
+Jouw bestelling
+Boodschappen 3    10.55
+Bonusvoordeel    -2.50
+Overig totaal    0.35
+Totaal    8.40
+
+Wat zit er in jouw bestelling?
+Boodschappen 3    Aantal    Prijs    Totaal
+AH Mozzarella    3    0.85    2.55
+Dr. Oetker Ristorante pizza    2    4.00    8.00
+Bonusvoordeel
+Dr. Oetker Ristorante pizza    -2.50
+Overig totaal    0.35
+`
+	ord, err := ParseEmailBody("Je boodschappen komen eraan!", "2026-01-15T12:58:00+01:00", body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ord.OrderNumber != "999000001" || ord.DeliveryDate != "2026-01-15" {
+		t.Fatalf("got order=%s date=%s", ord.OrderNumber, ord.DeliveryDate)
+	}
+	if len(ord.Lines) != 2 || ord.ComputedLinesC != 1055 || ord.BonusTotalC != 250 {
+		t.Fatalf("unexpected parse: lines=%d computed=%d bonus=%d", len(ord.Lines), ord.ComputedLinesC, ord.BonusTotalC)
+	}
+}
+
+func TestParseOrderConfirm2020Multiline(t *testing.T) {
+	body := `
+Jouw bestelling: 999000002
+Bezorging op woensdag 15 januari 2020 tussen 18:00 en 20:00 uur
+Boodschappen 2
+Aantal  Prijs  Totaal
+
+Albert Heijn
+
+AH Blokjes tomaat in tomatensap
+1  0.45  0.45
+
+Grolsch Premium pilsner krat
+1  17.29  17.29
+
++ Statiegeld
+1  3.90  3.90
+
+Totaal boodschappen (incl. statiegeld)
+21.64
+
+Voordeel
+Bonusvoordeel
+
+Grolsch Premium pilsner krat
+8.30
+Van/voor korting
+
+Totaal voordeel
+8.30
+
+Samenvatting
+Boodschappen 2
+17.74
+Bonusvoordeel
+-8.30
+`
+	ord, err := ParseEmailBody("Bedankt voor jouw bestelling voor woensdag 15 januari 2020 18:00-20:00", "2020-01-14T23:34:53+01:00", body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ord.OrderNumber != "999000002" || ord.DeliveryDate != "2020-01-15" {
+		t.Fatalf("got order=%s date=%s", ord.OrderNumber, ord.DeliveryDate)
+	}
+	if len(ord.Lines) != 2 || ord.ComputedLinesC != 1774 || ord.BonusTotalC != 830 || len(ord.BonusLines) != 1 {
+		t.Fatalf("unexpected parse: lines=%d computed=%d bonus=%d bonusLines=%d", len(ord.Lines), ord.ComputedLinesC, ord.BonusTotalC, len(ord.BonusLines))
+	}
+}

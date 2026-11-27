@@ -21,6 +21,7 @@ import (
 	"github.com/joshp123/ah-catalogue/ah/internal/ahapi"
 	"github.com/joshp123/ah-catalogue/ah/internal/backfill"
 	"github.com/joshp123/ah-catalogue/ah/internal/coherence"
+	"github.com/joshp123/ah-catalogue/ah/internal/receipts"
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
@@ -123,8 +124,21 @@ func main() {
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		ordersTSV := fs.String("orders-tsv", "", "Optional local order-lines.tsv path for ground-truth comparison")
+		ordersSummaryTSV := fs.String("orders-summary-tsv", "", "Optional order summaries TSV (with Bonusvoordeel) from parse-ah-emails")
 		_ = fs.Parse(args)
-		err = runCoherence(*dbPath, *ordersTSV)
+		err = runCoherence(*dbPath, *ordersTSV, *ordersSummaryTSV)
+
+	case "parse-ah-emails":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		gmailDB := fs.String("gmail-sqlite", "", "Read-only SQLite messages DB path (columns: id, time, from_address, subject, body)")
+		outLines := fs.String("out-lines", "", "Output TSV path for item lines")
+		outOrders := fs.String("out-orders", "", "Output TSV path for order summaries (including Bonusvoordeel)")
+		_ = fs.Parse(args)
+		if *gmailDB == "" {
+			fmt.Fprintln(os.Stderr, "--gmail-sqlite is required")
+			os.Exit(2)
+		}
+		err = runParseAHEmails(*gmailDB, *outLines, *outOrders)
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
@@ -521,6 +535,10 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 			if _, err := runner.ImportCheckjebonSnapshots(ctx); err != nil {
 				return err
 			}
+		case "checkjebon-daily":
+			if _, err := runner.ImportCheckjebonDaily(ctx); err != nil {
+				return err
+			}
 		case "allesupers":
 			if _, err := runner.ImportAllesupersKrimpflatie(ctx); err != nil {
 				return err
@@ -579,16 +597,31 @@ func runStatus(dbPath string) error {
 	return nil
 }
 
-func runCoherence(dbPath, ordersTSV string) error {
+func runCoherence(dbPath, ordersTSV, ordersSummaryTSV string) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	rep, err := coherence.Run(st.DB, ordersTSV)
+	rep, err := coherence.Run(st.DB, ordersTSV, ordersSummaryTSV)
 	if err != nil {
 		return err
 	}
 	fmt.Println(rep.ToJSON())
+	return nil
+}
+
+func runParseAHEmails(gmailDB, outLines, outOrders string) error {
+	orders, stats, err := receipts.ParseFromGmailSQLite(gmailDB)
+	if err != nil {
+		return err
+	}
+	if outLines != "" || outOrders != "" {
+		if err := receipts.WriteTSVs(orders, outLines, outOrders); err != nil {
+			return err
+		}
+	}
+	jb, _ := json.MarshalIndent(stats, "", "  ")
+	fmt.Println(string(jb))
 	return nil
 }

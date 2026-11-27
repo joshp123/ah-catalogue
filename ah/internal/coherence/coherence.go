@@ -109,21 +109,74 @@ type SpendImpactItem struct {
 	AnnualDeltaEur float64 `json:"annual_budget_impact_eur"`
 }
 
+type YearlyOrderSummary struct {
+	Year          string  `json:"year"`
+	Orders        int     `json:"orders"`
+	Lines         int     `json:"lines"`
+	GrossShelfEur float64 `json:"gross_shelf_eur"`
+	BonusSavedEur float64 `json:"bonus_saved_eur"`
+	BonusPct      float64 `json:"bonus_pct"`
+	NetPaidEur    float64 `json:"net_paid_eur"`
+}
+
+type CategoryInflation struct {
+	Category         string  `json:"category"`
+	SKUs             int     `json:"skus"`
+	TotalSpendEur    float64 `json:"total_spend_eur"`
+	AnnualBaseEur    float64 `json:"annual_base_2022_eur"`
+	AnnualCurrentEur float64 `json:"annual_current_2026_eur"`
+	PctChange        float64 `json:"pct_change"`
+	AnnualDeltaEur   float64 `json:"annual_delta_eur"`
+}
+
+type MultiYearIndexPoint struct {
+	Year         string  `json:"year"`
+	Index        float64 `json:"index"` // Base 100 at 2020 (or earliest year)
+	OverlapPairs int     `json:"chained_sku_pairs"`
+	YoYPct       float64 `json:"yoy_pct"`
+}
+
+type RecurringItemTrajectory struct {
+	SKU            int64              `json:"sku"`
+	Title          string             `json:"title"`
+	Category       string             `json:"category"`
+	Orders         int                `json:"orders"`
+	Units          int                `json:"units"`
+	TotalSpendEur  float64            `json:"total_spend_eur"`
+	YearlyAvgEur   map[string]float64 `json:"yearly_avg_receipt_eur"`
+	LiveRegEur     float64            `json:"live_regular_eur"`
+	LivePack       string             `json:"live_pack"`
+	LiveUnitEur    float64            `json:"live_unit_eur"`
+	UnitBasis      string             `json:"unit_basis"`
+	FirstYear      string             `json:"first_year"`
+	FirstPriceEur  float64            `json:"first_price_eur"`
+	TotalPctChange float64            `json:"total_pct_change"`
+	AnnualDeltaEur float64            `json:"annual_budget_impact_eur"`
+}
+
 type OrdersReport struct {
-	TotalOrderLines       int                     `json:"total_order_lines"`
-	UniqueOrderNames      int                     `json:"unique_order_product_names"`
-	MatchedNamesToSKU     int                     `json:"matched_names_to_ah_sku"`
-	MatchedLinesToSKU     int                     `json:"matched_lines_to_ah_sku"`
-	HomonymsDisambiguated int                     `json:"homonyms_disambiguated"`
-	OrderDateMin          string                  `json:"order_date_min"`
-	OrderDateMax          string                  `json:"order_date_max"`
-	TotalSpendEur         float64                 `json:"total_spend_eur"`
-	OracleBySource        []OrderOracleSourceStat `json:"oracle_by_source"`
-	MonthlyBasketIndex    []MonthlyIndexPoint     `json:"monthly_basket_index"`
-	YoYChangesPct         map[string]float64      `json:"yoy_basket_changes_pct"`
-	TopSpendImpactUp      []SpendImpactItem       `json:"top_spend_impact_rises"`
-	TopSpendImpactDown    []SpendImpactItem       `json:"top_spend_impact_drops"`
-	BoughtShrinkCases     []DatedShrinkCase       `json:"dated_shrinkflation_on_items_bought"`
+	TotalOrderLines       int                       `json:"total_order_lines"`
+	UniqueOrderNames      int                       `json:"unique_order_product_names"`
+	MatchedNamesToSKU     int                       `json:"matched_names_to_ah_sku"`
+	MatchedLinesToSKU     int                       `json:"matched_lines_to_ah_sku"`
+	MatchedSpendPct       float64                   `json:"matched_spend_pct"`
+	BasketSpendCovPct     float64                   `json:"fixed_basket_spend_coverage_pct"`
+	HomonymsDisambiguated int                       `json:"homonyms_disambiguated"`
+	OrderDateMin          string                    `json:"order_date_min"`
+	OrderDateMax          string                    `json:"order_date_max"`
+	TotalSpendEur         float64                   `json:"total_spend_eur"`
+	TotalBonusSavedEur    float64                   `json:"total_bonus_saved_eur"`
+	OverallBonusPct       float64                   `json:"overall_bonus_pct"`
+	YearlySummary         []YearlyOrderSummary      `json:"yearly_summary,omitempty"`
+	OracleBySource        []OrderOracleSourceStat   `json:"oracle_by_source"`
+	MonthlyBasketIndex    []MonthlyIndexPoint       `json:"monthly_basket_index"`
+	MultiYearReceiptIndex []MultiYearIndexPoint     `json:"multiyear_receipt_index"`
+	CategoryBreakdown     []CategoryInflation       `json:"category_breakdown"`
+	YoYChangesPct         map[string]float64        `json:"yoy_basket_changes_pct"`
+	TopSpendImpactUp      []SpendImpactItem         `json:"top_spend_impact_rises"`
+	TopSpendImpactDown    []SpendImpactItem         `json:"top_spend_impact_drops"`
+	TopRecurringItems     []RecurringItemTrajectory `json:"top_recurring_items"`
+	BoughtShrinkCases     []DatedShrinkCase         `json:"dated_shrinkflation_on_items_bought"`
 }
 
 type Report struct {
@@ -137,7 +190,7 @@ type Report struct {
 	Orders           *OrdersReport       `json:"orders_oracle,omitempty"`
 }
 
-func Run(db *sql.DB, ordersTSV string) (*Report, error) {
+func Run(db *sql.DB, ordersTSV, ordersSummaryTSV string) (*Report, error) {
 	rep := &Report{}
 	_ = db.QueryRow(`SELECT COUNT(*) FROM product_current WHERE active = 1`).Scan(&rep.LiveActiveSKUs)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM product_current WHERE active = 1 AND shop_type = 'AH' AND channel_state = 'ORDERABLE_ONLINE'`).Scan(&rep.LiveOrderableAH)
@@ -233,7 +286,7 @@ func Run(db *sql.DB, ordersTSV string) (*Report, error) {
 
 	// 5. Optional private orders TSV ground-truth comparison + holistic blended basket
 	if ordersTSV != "" {
-		ordRep, err := compareOrdersTSV(db, ordersTSV, srcNames)
+		ordRep, err := compareOrdersTSV(db, ordersTSV, ordersSummaryTSV, srcNames)
 		if err != nil {
 			return nil, fmt.Errorf("orders oracle: %w", err)
 		}
@@ -442,6 +495,28 @@ func loadDatedShrinkflation(db *sql.DB, minDate string, limit int) ([]DatedShrin
 			out = append(out, c)
 		}
 	}
+	// Deduplicate across sources by (sku, year, old_size, new_size), preferring ahprijsindex_full > allesupers > checkjebon.
+	srcRank := map[string]int{"ahprijsindex_full": 0, "allesupers_krimpflatie": 1, "checkjebon": 2}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Year != out[j].Year {
+			return out[i].Year > out[j].Year
+		}
+		if out[i].SKU != out[j].SKU {
+			return out[i].UnitJumpPct > out[j].UnitJumpPct
+		}
+		return srcRank[out[i].Source] < srcRank[out[j].Source]
+	})
+	seenKey := make(map[string]bool)
+	dedup := out[:0]
+	for _, c := range out {
+		k := fmt.Sprintf("%d|%s|%s|%s", c.SKU, c.Year, normTitle(c.OldPack), normTitle(c.NewPack))
+		if seenKey[k] {
+			continue
+		}
+		seenKey[k] = true
+		dedup = append(dedup, c)
+	}
+	out = dedup
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Year != out[j].Year {
 			return out[i].Year > out[j].Year
@@ -468,7 +543,7 @@ type orderLine struct {
 	lineCents int
 }
 
-func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport, error) {
+func compareOrdersTSV(db *sql.DB, path, summaryPath string, sources []string) (*OrdersReport, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -540,6 +615,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	// Build ALL candidate SKUs per normalized title (to disambiguate homonyms like 500ml vs 1L olive oil by price!).
 	type liveMeta struct {
 		title     string
+		category  string
 		wasCents  int
 		unitEur   float64
 		unitBasis string
@@ -562,7 +638,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	}
 
 	rows, err := db.Query(`
-		SELECT sku, title, price_was_cents, COALESCE(regular_unit_price_eur, 0), COALESCE(unit_basis, ''), COALESCE(sales_unit_size, '')
+		SELECT sku, title, COALESCE(main_category, ''), price_was_cents, COALESCE(regular_unit_price_eur, 0), COALESCE(unit_basis, ''), COALESCE(sales_unit_size, '')
 		FROM product_current
 		ORDER BY active DESC, CASE WHEN shop_type = 'AH' THEN 0 ELSE 1 END, is_orderable DESC, sku ASC
 	`)
@@ -571,15 +647,15 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	}
 	for rows.Next() {
 		var sku int64
-		var title, basis, pk string
+		var title, cat, basis, pk string
 		var wasC int
 		var uEur float64
-		if err := rows.Scan(&sku, &title, &wasC, &uEur, &basis, &pk); err != nil {
+		if err := rows.Scan(&sku, &title, &cat, &wasC, &uEur, &basis, &pk); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		addCand(normTitle(title), sku)
-		liveInfo[sku] = liveMeta{title, wasC, uEur, basis, pk}
+		liveInfo[sku] = liveMeta{title, cat, wasC, uEur, basis, pk}
 	}
 	rows.Close()
 
@@ -674,6 +750,86 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	rep.MatchedNamesToSKU = len(matchedNames)
 	rep.MatchedLinesToSKU = len(mLines)
 	rep.TotalSpendEur = math.Round(float64(totalSpendCents)) / 100.0
+	matchedSpendCents := 0
+	for _, ml := range mLines {
+		matchedSpendCents += ml.lineCents
+	}
+	if totalSpendCents > 0 {
+		rep.MatchedSpendPct = math.Round(float64(matchedSpendCents)/float64(totalSpendCents)*1000) / 10
+	}
+
+	// Optional yearly order summary + Bonusvoordeel from orders-summary-tsv.
+	if summaryPath != "" {
+		if sf, sErr := os.Open(summaryPath); sErr == nil {
+			ssc := bufio.NewScanner(sf)
+			firstS := true
+			iDate, iLines, iSub, iBonus := -1, -1, -1, -1
+			byYr := make(map[string]*YearlyOrderSummary)
+			for ssc.Scan() {
+				cols := strings.Split(ssc.Text(), "\t")
+				if firstS {
+					firstS = false
+					for i, h := range cols {
+						switch strings.TrimSpace(h) {
+						case "date":
+							iDate = i
+						case "lines":
+							iLines = i
+						case "computed_subtotal":
+							iSub = i
+						case "bonus_total":
+							iBonus = i
+						}
+					}
+					continue
+				}
+				if iDate < 0 || iSub < 0 || len(cols) <= iSub {
+					continue
+				}
+				d := strings.TrimSpace(cols[iDate])
+				if len(d) < 4 {
+					continue
+				}
+				yr := d[:4]
+				ys, ok := byYr[yr]
+				if !ok {
+					ys = &YearlyOrderSummary{Year: yr}
+					byYr[yr] = ys
+				}
+				ys.Orders++
+				if iLines >= 0 && iLines < len(cols) {
+					n, _ := strconv.Atoi(strings.TrimSpace(cols[iLines]))
+					ys.Lines += n
+				}
+				sub, _ := strconv.ParseFloat(strings.TrimSpace(cols[iSub]), 64)
+				bon := 0.0
+				if iBonus >= 0 && iBonus < len(cols) {
+					bon, _ = strconv.ParseFloat(strings.TrimSpace(cols[iBonus]), 64)
+				}
+				ys.GrossShelfEur += sub
+				ys.BonusSavedEur += bon
+				ys.NetPaidEur += sub - bon
+			}
+			sf.Close()
+			var totGross, totBon float64
+			for _, ys := range byYr {
+				totGross += ys.GrossShelfEur
+				totBon += ys.BonusSavedEur
+				if ys.GrossShelfEur > 0 {
+					ys.BonusPct = math.Round(ys.BonusSavedEur/ys.GrossShelfEur*1000) / 10
+				}
+				ys.GrossShelfEur = math.Round(ys.GrossShelfEur*100) / 100
+				ys.BonusSavedEur = math.Round(ys.BonusSavedEur*100) / 100
+				ys.NetPaidEur = math.Round(ys.NetPaidEur*100) / 100
+				rep.YearlySummary = append(rep.YearlySummary, *ys)
+			}
+			sort.Slice(rep.YearlySummary, func(i, j int) bool { return rep.YearlySummary[i].Year < rep.YearlySummary[j].Year })
+			rep.TotalBonusSavedEur = math.Round(totBon*100) / 100
+			if totGross > 0 {
+				rep.OverallBonusPct = math.Round(totBon/totGross*1000) / 10
+			}
+		}
+	}
 
 	// Oracle comparison by source (using disambiguated SKUs!).
 	for _, src := range sources {
@@ -725,19 +881,35 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 		}
 	}
 
-	// Aggregate per-SKU spend & order count for holistic spend-weighted basket index.
+	// Aggregate per-SKU spend, order count, and per-year receipt averages for holistic basket & multi-year analysis.
+	type yrAgg struct {
+		units      int
+		spendCents int
+		unitSum    int
+		lineCount  int
+	}
 	type skuSpend struct {
 		orders     int
 		units      int
 		spendCents int
 		firstDate  string
 		firstCents int
+		byYear     map[string]*yrAgg
 	}
 	bySKU := make(map[int64]*skuSpend)
 	for _, ml := range mLines {
+		yr := ""
+		if len(ml.date) >= 4 {
+			yr = ml.date[:4]
+		}
 		s, ok := bySKU[ml.sku]
 		if !ok {
-			bySKU[ml.sku] = &skuSpend{orders: 1, units: ml.qty, spendCents: ml.lineCents, firstDate: ml.date, firstCents: ml.unitCents}
+			s = &skuSpend{
+				orders: 1, units: ml.qty, spendCents: ml.lineCents,
+				firstDate: ml.date, firstCents: ml.unitCents,
+				byYear: make(map[string]*yrAgg),
+			}
+			bySKU[ml.sku] = s
 		} else {
 			s.orders++
 			s.units += ml.qty
@@ -747,11 +919,76 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 				s.firstCents = ml.unitCents
 			}
 		}
+		if yr != "" {
+			ya, ok := s.byYear[yr]
+			if !ok {
+				ya = &yrAgg{}
+				s.byYear[yr] = ya
+			}
+			ya.units += ml.qty
+			ya.spendCents += ml.lineCents
+			ya.unitSum += ml.unitCents
+			ya.lineCount++
+		}
+	}
+
+	// Dynamic span in years from earliest active delivery era (2020-06 if orders start earlier, else OrderDateMin) to OrderDateMax.
+	yearsSpan := 4.4
+	if len(rep.OrderDateMin) >= 7 && len(rep.OrderDateMax) >= 7 {
+		y1, _ := strconv.Atoi(rep.OrderDateMin[:4])
+		m1, _ := strconv.Atoi(rep.OrderDateMin[5:7])
+		y2, _ := strconv.Atoi(rep.OrderDateMax[:4])
+		m2, _ := strconv.Atoi(rep.OrderDateMax[5:7])
+		// Use 2020-06 as effective regular-ordering start if only sparse 2017-2019 orders exist.
+		if y1 < 2020 {
+			y1, m1 = 2020, 6
+		}
+		span := float64((y2-y1)*12+(m2-m1)) / 12.0
+		if span >= 1.0 {
+			yearsSpan = span
+		}
+	}
+
+	// Chained multi-year personal receipt index (2020 -> 2026) directly from actual receipt unit prices on overlapping SKUs!
+	chainYears := []string{"2020", "2021", "2022", "2023", "2024", "2025", "2026"}
+	chainIdx := 100.0
+	for i, yr := range chainYears {
+		if i == 0 {
+			rep.MultiYearReceiptIndex = append(rep.MultiYearReceiptIndex, MultiYearIndexPoint{Year: yr, Index: 100.0})
+			continue
+		}
+		prevYr := chainYears[i-1]
+		var prevCost, currCost float64
+		pairs := 0
+		for _, sp := range bySKU {
+			a, okA := sp.byYear[prevYr]
+			b, okB := sp.byYear[yr]
+			if !okA || !okB || a.lineCount == 0 || b.lineCount == 0 {
+				continue
+			}
+			avgA := float64(a.unitSum) / float64(a.lineCount)
+			avgB := float64(b.unitSum) / float64(b.lineCount)
+			// Guard against extreme pack/homonym noise (>2.2x single-year jump).
+			if avgA <= 0 || avgB/avgA > 2.2 || avgB/avgA < 0.45 {
+				continue
+			}
+			w := float64(a.units+b.units) / 2.0
+			prevCost += w * avgA
+			currCost += w * avgB
+			pairs++
+		}
+		if prevCost > 0 && pairs > 0 {
+			ratio := currCost / prevCost
+			chainIdx = chainIdx * ratio
+			rep.MultiYearReceiptIndex = append(rep.MultiYearReceiptIndex, MultiYearIndexPoint{
+				Year: yr, Index: math.Round(chainIdx*10) / 10, OverlapPairs: pairs,
+				YoYPct: math.Round((ratio-1.0)*1000) / 10,
+			})
+		}
 	}
 
 	// Build monthly spend-weighted blended basket index (2022-08 through 2026-11) using ahprijsindex_full clean regular prices.
 	// Use every SKU bought >= 2 times with live price + historical coverage; weight each SKU by annual units bought.
-	yearsSpan := 4.25 // June 2022 -> Aug/Nov 2026
 	var months []string
 	for y := 2022; y <= 2026; y++ {
 		mStart, mEnd := 1, 12
@@ -789,6 +1026,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	}
 	var basket []basketSKU
 	totalBasketBaseCost := 0.0
+	basketSpendCents := 0
 	for sku, sp := range bySKU {
 		if sp.orders < 2 {
 			continue
@@ -809,7 +1047,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 				mc[ym] = c
 			}
 		}
-		// Require price in 2022-09 (or 2022-08) AND 2026-11 so basket composition is strictly fixed (no assortment drift!).
+		// Require price in 2022-09 (or 2022-08 / 2022-10) AND 2026-11 so basket composition is strictly fixed.
 		baseC := mc["2022-09"]
 		baseD := "2022-09"
 		if baseC == 0 {
@@ -817,9 +1055,12 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 			baseD = "2022-08"
 		}
 		if baseC == 0 {
+			baseC = mc["2022-10"]
+			baseD = "2022-10"
+		}
+		if baseC == 0 {
 			continue
 		}
-		// Carry forward / backward small 1-month gaps only if flanked on both sides.
 		lastC := baseC
 		for _, ym := range months {
 			if c, ok := mc[ym]; ok && c > 0 {
@@ -834,6 +1075,10 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 			baseCents: baseC, baseDate: baseD, monthlyCents: mc,
 		})
 		totalBasketBaseCost += annUnits * (float64(baseC) / 100.0)
+		basketSpendCents += sp.spendCents
+	}
+	if totalSpendCents > 0 {
+		rep.BasketSpendCovPct = math.Round(float64(basketSpendCents)/float64(totalSpendCents)*1000) / 10
 	}
 
 	if totalBasketBaseCost > 0 {
@@ -847,7 +1092,7 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 			idxByMonth[ym] = idx
 			rep.MonthlyBasketIndex = append(rep.MonthlyBasketIndex, MonthlyIndexPoint{
 				Month: ym, Index: idx, BasketEur: math.Round(cost*100) / 100,
-				CoveredSKUs: len(basket), WeightCovPct: 100.0,
+				CoveredSKUs: len(basket), WeightCovPct: rep.BasketSpendCovPct,
 			})
 		}
 		for _, pair := range [][2]string{
@@ -864,6 +1109,36 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 				rep.YoYChangesPct[pair[0]+"_to_"+pair[1]] = math.Round((b-a)/a*1000) / 10
 			}
 		}
+
+		// Category-level spend-weighted inflation breakdown across the fixed 2022->2026 basket.
+		catMap := make(map[string]*CategoryInflation)
+		for _, b := range basket {
+			li := liveInfo[b.sku]
+			cat := li.category
+			if cat == "" {
+				cat = "Overig"
+			}
+			ci, ok := catMap[cat]
+			if !ok {
+				ci = &CategoryInflation{Category: cat}
+				catMap[cat] = ci
+			}
+			ci.SKUs++
+			ci.TotalSpendEur += b.totalSpend
+			ci.AnnualBaseEur += b.annualUnits * (float64(b.baseCents) / 100.0)
+			ci.AnnualCurrentEur += b.annualUnits * (float64(li.wasCents) / 100.0)
+		}
+		for _, ci := range catMap {
+			ci.AnnualDeltaEur = math.Round((ci.AnnualCurrentEur-ci.AnnualBaseEur)*100) / 100
+			if ci.AnnualBaseEur > 0 {
+				ci.PctChange = math.Round((ci.AnnualCurrentEur-ci.AnnualBaseEur)/ci.AnnualBaseEur*1000) / 10
+			}
+			ci.TotalSpendEur = math.Round(ci.TotalSpendEur*100) / 100
+			ci.AnnualBaseEur = math.Round(ci.AnnualBaseEur*100) / 100
+			ci.AnnualCurrentEur = math.Round(ci.AnnualCurrentEur*100) / 100
+			rep.CategoryBreakdown = append(rep.CategoryBreakdown, *ci)
+		}
+		sort.Slice(rep.CategoryBreakdown, func(i, j int) bool { return rep.CategoryBreakdown[i].TotalSpendEur > rep.CategoryBreakdown[j].TotalSpendEur })
 	}
 
 	// Top spend-weighted annual budget impact (rises & drops) — eliminates low-spend flukes!
@@ -896,6 +1171,50 @@ func compareOrdersTSV(db *sql.DB, path string, sources []string) (*OrdersReport,
 	} else {
 		rep.TopSpendImpactDown = append(rep.TopSpendImpactDown, impacts...)
 	}
+
+	// Top 30 recurring staples (bought >= 4 orders) with full 2020..2026 yearly receipt trajectories!
+	var recurring []RecurringItemTrajectory
+	for sku, sp := range bySKU {
+		if sp.orders < 4 {
+			continue
+		}
+		li, ok := liveInfo[sku]
+		if !ok || li.wasCents <= 0 {
+			continue
+		}
+		yrAvg := make(map[string]float64)
+		firstYr := ""
+		firstEur := 0.0
+		for _, yr := range []string{"2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026"} {
+			if ya, ok := sp.byYear[yr]; ok && ya.lineCount > 0 {
+				avg := math.Round(float64(ya.unitSum)/float64(ya.lineCount)) / 100.0
+				yrAvg[yr] = avg
+				if firstYr == "" {
+					firstYr = yr
+					firstEur = avg
+				}
+			}
+		}
+		liveEur := float64(li.wasCents) / 100.0
+		totPct := 0.0
+		annDelta := 0.0
+		if firstEur > 0 {
+			totPct = math.Round((liveEur-firstEur)/firstEur*1000) / 10
+			annDelta = math.Round((float64(sp.units)/yearsSpan)*(liveEur-firstEur)*100) / 100
+		}
+		recurring = append(recurring, RecurringItemTrajectory{
+			SKU: sku, Title: li.title, Category: li.category,
+			Orders: sp.orders, Units: sp.units, TotalSpendEur: math.Round(float64(sp.spendCents)) / 100.0,
+			YearlyAvgEur: yrAvg, LiveRegEur: liveEur, LivePack: li.pack,
+			LiveUnitEur: math.Round(li.unitEur*100) / 100, UnitBasis: li.unitBasis,
+			FirstYear: firstYr, FirstPriceEur: firstEur, TotalPctChange: totPct, AnnualDeltaEur: annDelta,
+		})
+	}
+	sort.Slice(recurring, func(i, j int) bool { return recurring[i].TotalSpendEur > recurring[j].TotalSpendEur })
+	if len(recurring) > 30 {
+		recurring = recurring[:30]
+	}
+	rep.TopRecurringItems = recurring
 
 	// Exact dated shrinkflation on items Josh actually bought (from external_size_changes, gross-vs-gross basis!).
 	allDatedShrink, err := loadDatedShrinkflation(db, "2022-01-01", 0)
