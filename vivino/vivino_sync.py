@@ -650,14 +650,30 @@ def load_ah_wines(ah_db_path: str) -> list[dict[str, Any]]:
         ).fetchall()
     }
     source_rel = "current_products" if "current_products" in tables else "products"
-    sql = f"""
-        SELECT id, shop_type, title, brand, category, price_now, price_was,
-               discount_desc, discount_type, discount_segment, sales_unit_size,
-               is_orderable, online_status, primary_image_url, web_path
-        FROM {source_rel}
-        WHERE active = 1 AND {AH_WINE_CATEGORY_SQL}
-        ORDER BY id ASC
-    """
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({source_rel})").fetchall()}
+    if "sku" in cols and "price_now_cents" in cols:
+        sql = f"""
+            SELECT sku AS id, shop_type, title, brand, category,
+                   price_now_cents / 100.0 AS price_now,
+                   price_was_cents / 100.0 AS price_was,
+                   discount_desc, discount_type, discount_segment,
+                   promo_eligibility, private_label,
+                   sales_unit_size, is_orderable, online_status,
+                   primary_image_url, web_path,
+                   bonus_start_date, bonus_end_date
+            FROM {source_rel}
+            WHERE active = 1 AND {AH_WINE_CATEGORY_SQL}
+            ORDER BY sku ASC
+        """
+    else:
+        sql = f"""
+            SELECT id, shop_type, title, brand, category, price_now, price_was,
+                   discount_desc, discount_type, discount_segment, sales_unit_size,
+                   is_orderable, online_status, primary_image_url, web_path
+            FROM {source_rel}
+            WHERE active = 1 AND {AH_WINE_CATEGORY_SQL}
+            ORDER BY id ASC
+        """
     rows = [dict(r) for r in conn.execute(sql).fetchall()]
     conn.close()
     return rows
