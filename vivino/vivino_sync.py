@@ -331,29 +331,35 @@ def finish_run(
     conn.commit()
 
 
-def http_get(url: str, accept: str = "application/json", max_retries: int = 5) -> bytes:
+def http_get(url: str, accept: str = "application/json", max_retries: int = 6) -> bytes:
     headers = {
         "User-Agent": USER_AGENT,
         "Accept": accept,
         "Accept-Language": "en-US,en;q=0.9",
     }
-    backoff = 2.0
     for attempt in range(max_retries):
         req = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=25) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                sleep_s = backoff * (1.5**attempt) + random.uniform(0.3, 1.2)
-                print(f"  [retry] HTTP {e.code} on {url[:90]} -> sleeping {sleep_s:.1f}s", file=sys.stderr)
+            if e.code == 429 and attempt < max_retries - 1:
+                ra = e.headers.get("Retry-After") if e.headers else None
+                base = float(ra) if (ra and ra.isdigit()) else min(180.0, 20.0 * (2**attempt))
+                sleep_s = base + random.uniform(1.0, 5.0)
+                print(f"  [retry-429] {url[:85]} -> sleeping {sleep_s:.1f}s", file=sys.stderr, flush=True)
+                time.sleep(sleep_s)
+                continue
+            if e.code in (500, 502, 503, 504) and attempt < max_retries - 1:
+                sleep_s = 3.0 * (2**attempt) + random.uniform(0.5, 2.0)
+                print(f"  [retry-{e.code}] {url[:85]} -> sleeping {sleep_s:.1f}s", file=sys.stderr, flush=True)
                 time.sleep(sleep_s)
                 continue
             raise
         except (urllib.error.URLError, TimeoutError) as e:
             if attempt < max_retries - 1:
-                sleep_s = backoff * (1.5**attempt) + random.uniform(0.3, 1.0)
-                print(f"  [retry] {e} on {url[:90]} -> sleeping {sleep_s:.1f}s", file=sys.stderr)
+                sleep_s = 3.0 * (2**attempt) + random.uniform(0.5, 2.0)
+                print(f"  [retry-net] {e} on {url[:85]} -> sleeping {sleep_s:.1f}s", file=sys.stderr, flush=True)
                 time.sleep(sleep_s)
                 continue
             raise
@@ -680,8 +686,10 @@ def cmd_fetch_ah_candidates(args: argparse.Namespace) -> None:
                 )
                 cands = parse_vivino_search_html(body, limit=5)
             except Exception as e:
-                print(f"  [warn] AH {w['id']} ({q}): {e}", file=sys.stderr)
-                cands = []
+                print(f"  [warn-skip] AH {w['id']} ({q}): {e}", file=sys.stderr, flush=True)
+                # Do NOT cache failed/429 lookups as rank=0 so resume retries them cleanly.
+                time.sleep(args.delay * 2)
+                continue
             ts = utcnow()
             seen += 1
             if not cands:
