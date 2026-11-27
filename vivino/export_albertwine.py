@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Export joined AH + Gall & Gall + Vivino wine catalogue to atomic static JSON.
+
+Reads ah.sqlite (read-only) and vivino.sqlite (read-only) and emits:
+  - wines.json   : all active AH & Gall wine SKUs with open prices, Gall card
+                   prices, bottle volume normalization, verified Vivino ratings,
+                   and Vivino taste structure.
+  - summary.json : coverage counts by wine type, match status, and taste coverage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from vivino_sync import AH_WINE_CATEGORY_SQL, DEFAULT_AH_DB, DEFAULT_VIVINO_DB, load_ah_wines
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def infer_wine_type(category: str | None, title: str | None, vivino_type: str | None) -> str:
+    if vivino_type in ("red", "white", "rose", "sparkling", "dessert", "fortified"):
+        return vivino_type
+    c = (category or "").lower()
+    t = (title or "").lower()
+    if any(k in c for k in ("rosé", "rose")):
+        return "rose"
+    if any(k in c for k in ("champagne", "prosecco", "cava", "bubbels", "mousserend")):
+        return "sparkling"
+    if any(k in c for k in ("port", "sherry")):
+        return "fortified"
+    if any(
+        k in c
+        for k in (
+            "witte wijn",
+            "chardonnay",
+            "sauvignon",
+            "riesling",
+            "grüner",
+            "verdejo",
+            "verdicchio",
+            "vermentino",
+            "viognier",
+            "chenin",
+            "pecorino",
+            "moscato",
+            "pinot grigio",
+            "pinot blanc",
+        )
+    ):
+        return "white"
+    if any(
+        k in c
+        for k in (
+            "rode wijn",
+            "cabernet",
+            "merlot",
+            "malbec",
+            "syrah",
+            "tempranillo",
+            "sangiovese",
+            "grenache",
+            "nebbiolo",
+            "corvina",
+            "montepulciano",
+            "primitivo",
+            "carménère",
+            "pinotage",
+            "pinot noir",
+        )
+    ):
+        return "red"
+    if "rosé" in t or "rose" in t:
+        return "rose"
+    if "wit" in t or "blanc" in t:
+        return "white"
+    return "red"
+
+
+def parse_volume_ml(unit_size: str | None) -> int | None:
+    if not unit_size:
+        return None
+    s = unit_size.lower().replace(",", ".").strip()
+    # Multipacks like "6 x 0.75 l" or "6 x 750 ml"
+    m_pack = re.search(r"(\d+)\s*x\s*([0-9.]+)\s*(ml|cl|l)\b", s)
+    if m_pack:
+        cnt = int(m_pack.group(1))
+        val = float(m_pack.group(2))
+        unit = m_pack.group(3)
+        mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
+        return int(round(cnt * val * mult))
+    m_single = re.search(r"([0-9.]+)\s*(ml|cl|l)\b", s)
+    if m_single:
+        val = float(m_single.group(1))
+        unit = m_single.group(2)
+        mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
+        return int(round(val * mult))
+    return None
+
+
+def classify_taste(struct: dict[str, Any] | None) -> dict[str, Any]:
+    if not struct:
+        return {
+            "intensity": None,
+            "sweetness": None,
+            "tannin": None,
+            "acidity": None,
+            "fizziness": None,
+            "body_label": None,
+            "dryness_label": None,
+            "is_dry": None,
+        }
+    intensity = struct.get("intensity")
+    sweetness = struct.get("sweetness")
+    tannin = struct.get("tannin")
+    acidity = struct.get("acidity")
+    fizziness = struct.get("fizziness")
+
+    body_label = None
+    if intensity is not None:
+        if intensity < 2.4:
+            body_label = "Light"
+        elif intensity < 3.4:
+            body_label = "Medium"
+        else:
+            body_label = "Full"
+
+    dryness_label = None
+    is_dry = None
+    if sweetness is not None:
+        if sweetness < 2.2:
+            dryness_label = "Dry"
+            is_dry = True
+        elif sweetness < 3.0:
+            dryness_label = "Slightly sweet"
+            is_dry = False
+        else:
+            dryness_label = "Sweet"
+            is_dry = False
+
+    return {
+        "intensity": round(float(intensity), 2) if intensity is not None else None,
+        "sweetness": round(float(sweetness), 2) if sweetness is not None else None,
+        "tannin": round(float(tannin), 2) if tannin is not None else None,
+        "acidity": round(float(acidity), 2) if acidity is not None else None,
+        "fizziness": round(float(fizziness), 2) if fizziness is not None else None,
+        "body_label": body_label,
+        "dryness_label": dryness_label,
+        "is_dry": is_dry,
+    }
+
+
+def load_vivino_join_maps(vivino_db: str) -> tuple[dict[int, dict], dict[int, dict], dict[int, dict], dict[int, dict]]:
+    conn = sqlite3.connect(f"file:{vivino_db}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+
+    matches = {
+        int(r["ah_product_id"]): dict(r)
+        for r in conn.execute("SELECT * FROM current_ah_vivino_matches").fetchall()
+    }
+    wines = {
+        int(r["wine_id"]): dict(r)
+        for r in conn.execute("SELECT * FROM vivino_wines").fetchall()
+    }
+
+    # Prefer latest observation with non-null rating_avg and highest ratings_count
+    obs_map: dict[int, dict[str, Any]] = {}
+    obs_struct_map: dict[int, dict[str, Any]] = {}
+    for r in conn.execute(
+        """
+        SELECT wine_id, rating_avg, ratings_count, observed_at, source, structure_json
+        FROM vivino_observations
+        ORDER BY id ASC
+        """
+    ):
+        wid = int(r["wine_id"])
+        if r["structure_json"] and r["structure_json"] != "{}":
+            try:
+                st = json.loads(r["structure_json"])
+                if isinstance(st, dict) and any(
+                    st.get(k) is not None for k in ("intensity", "sweetness", "acidity", "tannin")
+                ):
+                    obs_struct_map[wid] = st
+            except Exception:
+                pass
+        if r["rating_avg"] is None:
+            continue
+        prev = obs_map.get(wid)
+        cur_cnt = r["ratings_count"] or 0
+        prev_cnt = (prev.get("ratings_count") or 0) if prev else -1
+        # Keep newer observation unless older had real count and new has None/0
+        if prev is None or cur_cnt >= prev_cnt or (cur_cnt > 0 and prev_cnt == 0):
+            obs_map[wid] = {
+                "rating_avg": round(float(r["rating_avg"]), 2),
+                "ratings_count": int(cur_cnt) if r["ratings_count"] is not None else None,
+                "observed_at": r["observed_at"],
+                "source": r["source"],
+            }
+
+    tastes_map: dict[int, dict[str, Any]] = {}
+    for r in conn.execute("SELECT * FROM current_vivino_tastes").fetchall():
+        wid = int(r["wine_id"])
+        tastes_map[wid] = {
+            "acidity": r["acidity"],
+            "intensity": r["intensity"],
+            "sweetness": r["sweetness"],
+            "tannin": r["tannin"],
+            "fizziness": r["fizziness"],
+        }
+
+    # Merge structure fallbacks where dedicated /tastes wasn't fetched yet
+    for wid, st in obs_struct_map.items():
+        if wid not in tastes_map or all(tastes_map[wid].get(k) is None for k in ("intensity", "sweetness", "acidity")):
+            tastes_map[wid] = st
+
+    conn.close()
+    return matches, wines, obs_map, tastes_map
+
+
+def atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Export joined Albert Wine static JSON")
+    p.add_argument("--ah-db", default=DEFAULT_AH_DB, help="Path to ah.sqlite")
+    p.add_argument("--vivino-db", default=DEFAULT_VIVINO_DB, help="Path to vivino.sqlite")
+    p.add_argument("--out-dir", required=True, help="Output directory for wines.json and summary.json")
+    args = p.parse_args()
+
+    ah_rows = load_ah_wines(args.ah_db)
+    matches, wines, obs_map, tastes_map = load_vivino_join_maps(args.vivino_db)
+
+    exported: list[dict[str, Any]] = []
+    counts_by_type: dict[str, dict[str, int]] = {}
+
+    for a in ah_rows:
+        sku = int(a["id"])
+        m = matches.get(sku)
+        status = m["match_status"] if m else ("private_label" if a.get("private_label") else "unmatched")
+        wid = int(m["vivino_wine_id"]) if (m and m.get("vivino_wine_id")) else None
+        vw = wines.get(wid) if wid else None
+        vo = obs_map.get(wid) if wid else None
+        vt = tastes_map.get(wid) if wid else None
+
+        # Fix Gall & Gall customer-card-only price leaks
+        is_card_only = (
+            a.get("discount_segment") == "GALL_CUSTOMER_CARD"
+            or "kaartkorting" in (a.get("discount_desc") or "").lower()
+            or a.get("promo_eligibility") == "card_only"
+        )
+        price_now = float(a["price_now"]) if a.get("price_now") is not None else None
+        price_was = float(a["price_was"]) if a.get("price_was") is not None else None
+        if price_now is None:
+            continue
+
+        if is_card_only and price_was and price_was > price_now:
+            open_price = round(price_was, 2)
+            was_price = None
+            card_price = round(price_now, 2)
+            is_public_offer = False
+        else:
+            open_price = round(price_now, 2)
+            was_price = round(price_was, 2) if (price_was and price_was > price_now) else None
+            card_price = None
+            is_public_offer = was_price is not None
+
+        vol_ml = parse_volume_ml(a.get("sales_unit_size"))
+        is_standard_75cl = bool(vol_ml is not None and 700 <= vol_ml <= 760)
+        price_per_75cl = round(open_price * 750.0 / vol_ml, 2) if vol_ml else None
+
+        wtype = infer_wine_type(a.get("category"), a.get("title"), vw["wine_type"] if vw else None)
+        taste = classify_taste(vt)
+        grapes = []
+        if vw and vw.get("grapes_json"):
+            try:
+                grapes = json.loads(vw["grapes_json"])
+            except Exception:
+                grapes = []
+
+        rec = {
+            "sku": sku,
+            "title": a["title"],
+            "brand": a.get("brand"),
+            "store": "gall" if a.get("shop_type") == "GA" else "ah",
+            "private_label": bool(a.get("private_label")),
+            "wine_type": wtype,
+            "size": a.get("sales_unit_size"),
+            "volume_ml": vol_ml,
+            "is_standard_75cl": is_standard_75cl,
+            "price_eur": open_price,
+            "price_was_eur": was_price,
+            "card_price_eur": card_price,
+            "price_per_75cl_eur": price_per_75cl,
+            "is_offer": is_public_offer,
+            "discount_desc": None if is_card_only else a.get("discount_desc"),
+            "bonus_start_date": a.get("bonus_start_date"),
+            "bonus_end_date": a.get("bonus_end_date"),
+            "image_url": a.get("primary_image_url"),
+            "ah_url": f"https://www.ah.nl{a['web_path']}" if a.get("web_path") else None,
+            "match_status": status,
+            "vivino_wine_id": wid,
+            "vivino_name": vw.get("full_name") if vw else None,
+            "winery": vw.get("winery_name") if vw else None,
+            "region": vw.get("region_name") if vw else None,
+            "country": vw.get("country_name") if vw else None,
+            "grapes": grapes,
+            "vivino_url": vw.get("vivino_url") if vw else None,
+            "rating": round(float(vo["rating_avg"]), 1) if (vo and vo.get("rating_avg") is not None) else None,
+            "ratings_count": vo.get("ratings_count") if vo else None,
+            "taste": taste,
+        }
+        exported.append(rec)
+
+        bucket = counts_by_type.setdefault(
+            wtype, {"total": 0, "matched": 0, "matched_75cl_100plus": 0, "private_label": 0, "unmatched": 0, "with_taste": 0}
+        )
+        bucket["total"] += 1
+        if status == "matched" and rec["rating"] is not None:
+            bucket["matched"] += 1
+            if is_standard_75cl and (rec["ratings_count"] or 0) >= 100:
+                bucket["matched_75cl_100plus"] += 1
+            if taste["sweetness"] is not None or taste["intensity"] is not None:
+                bucket["with_taste"] += 1
+        elif status == "private_label":
+            bucket["private_label"] += 1
+        else:
+            bucket["unmatched"] += 1
+
+    out_dir = Path(args.out_dir)
+    summary = {
+        "generated_at": utcnow(),
+        "total_active_skus": len(exported),
+        "by_type": counts_by_type,
+    }
+    atomic_write_json(out_dir / "wines.json", {"generated_at": summary["generated_at"], "wines": exported})
+    atomic_write_json(out_dir / "summary.json", summary)
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()
