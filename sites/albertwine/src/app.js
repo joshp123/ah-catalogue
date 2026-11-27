@@ -1,7 +1,8 @@
 /**
  * Main UI controller for Albert Wine.
- * Connects the pure domain core (core.js) and log-price band chart (chart.js)
- * with the aligned price-sorted table, live 814-SKU aisle search, and bottle detail drawer.
+ * Connects core.js and smooth-drag chart.js with plain-English style chips + tooltips,
+ * direct € min/max budget inputs, Bonus filter, rating-first sortable table,
+ * live 814-SKU aisle search, and bottle detail drawer.
  */
 
 import {
@@ -15,18 +16,18 @@ import {
   formatReviews,
   formatReviewsShort,
   formatStore,
-  formatTasteLabel,
   searchAllWines,
 } from "./core.js";
-import { renderBandChart } from "./chart.js";
+import { createBandChart } from "./chart.js";
 
 const state = {
   wineType: "red",
-  dryOnly: false,
+  styleFilter: "all",
   ahOnly: false,
   offerOnly: false,
   minPrice: 7,
   maxPrice: 15,
+  sortBy: "rating",
   hoveredSku: null,
   selectedSku: null,
   pinnedSku: null,
@@ -34,18 +35,10 @@ const state = {
 };
 
 let allWines = [];
-let summary = null;
-let generatedDate = "";
 let lastVm = null;
+let chart = null;
 
 const $ = (id) => document.getElementById(id);
-
-function formatDate(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
 
 function formatPriceRange(minP, maxP, maxUniverse) {
   if (minP <= LOG_MIN_PRICE + 0.1 && maxP >= maxUniverse - 0.5) return "all prices";
@@ -62,6 +55,24 @@ function matchingPresetId(minP, maxP, maxUniverse) {
   return null;
 }
 
+/* Shared style description popover (hover on desktop, focus/tap on touch) */
+function showStylePopover(anchorEl, text) {
+  const pop = $("style-popover");
+  if (!text) return;
+  pop.textContent = text;
+  pop.hidden = false;
+  const r = anchorEl.getBoundingClientRect();
+  const pw = pop.offsetWidth || 280;
+  const left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left));
+  const top = r.bottom + 8 + pop.offsetHeight > window.innerHeight ? r.top - pop.offsetHeight - 8 : r.bottom + 8;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+function hideStylePopover() {
+  $("style-popover").hidden = true;
+}
+
 function renderTypeNav(vm) {
   const nav = $("type-nav");
   nav.innerHTML = "";
@@ -71,18 +82,45 @@ function renderTypeNav(vm) {
     btn.className = `type-btn${state.wineType === t.id ? " active" : ""}`;
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", String(state.wineType === t.id));
-    btn.innerHTML = `${t.label}<span class="type-count">${vm.countsByType[t.id] || 0}</span>`;
+    btn.innerHTML = `<span class="tab-dot" style="background:${t.dotColor}"></span><span>${t.label}</span><span class="type-count">${vm.countsByType[t.id] || 0}</span>`;
     btn.addEventListener("click", () => {
+      if (state.wineType === t.id) return;
       state.wineType = t.id;
+      state.styleFilter = "all";
       state.pinnedSku = null;
       state.pinnedRawBottle = null;
-      render();
+      render({ rebuildChart: true });
     });
     nav.appendChild(btn);
   }
 }
 
-function renderPresets(vm) {
+function renderStyleChips(vm) {
+  const wrap = $("style-chips");
+  wrap.innerHTML = "";
+  for (const def of vm.styleDefs) {
+    const count = vm.styleCounts[def.id] || 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `style-chip${state.styleFilter === def.id ? " active" : ""}`;
+    btn.setAttribute("aria-pressed", String(state.styleFilter === def.id));
+    btn.innerHTML = `${def.label} <span class="chip-count">${count}</span>`;
+    btn.addEventListener("click", () => {
+      state.styleFilter = def.id;
+      hideStylePopover();
+      render({ rebuildChart: true });
+    });
+    if (def.id !== "all") {
+      btn.addEventListener("pointerenter", () => showStylePopover(btn, def.description));
+      btn.addEventListener("pointerleave", hideStylePopover);
+      btn.addEventListener("focus", () => showStylePopover(btn, def.description));
+      btn.addEventListener("blur", hideStylePopover);
+    }
+    wrap.appendChild(btn);
+  }
+}
+
+function renderPresetsAndInputs(vm) {
   const wrap = $("preset-group");
   const activeId = matchingPresetId(state.minPrice, state.maxPrice, vm.maxUniversePrice);
   wrap.innerHTML = "";
@@ -94,10 +132,30 @@ function renderPresets(vm) {
     btn.addEventListener("click", () => {
       state.minPrice = p.min;
       state.maxPrice = p.max === LOG_MAX_PRICE ? vm.maxUniversePrice : p.max;
-      render();
+      render({ rebuildChart: false });
     });
     wrap.appendChild(btn);
   }
+
+  const minIn = $("min-price-input");
+  const maxIn = $("max-price-input");
+  const displayMin = Math.round(state.minPrice <= LOG_MIN_PRICE + 0.1 ? 3 : state.minPrice);
+  const displayMax = Math.round(Math.min(state.maxPrice, vm.maxUniversePrice));
+  if (document.activeElement !== minIn) minIn.value = String(displayMin);
+  if (document.activeElement !== maxIn) maxIn.value = String(displayMax);
+
+  const bonusBtn = $("offer-only");
+  bonusBtn.classList.toggle("active", state.offerOnly);
+  bonusBtn.setAttribute("aria-pressed", String(state.offerOnly));
+}
+
+function renderSortHeaders() {
+  const rBtn = $("sort-rating");
+  const pBtn = $("sort-price");
+  rBtn.classList.toggle("is-active", state.sortBy === "rating");
+  pBtn.classList.toggle("is-active", state.sortBy === "price");
+  rBtn.textContent = state.sortBy === "rating" ? "Vivino ↓" : "Vivino";
+  pBtn.textContent = state.sortBy === "price" ? "Price ↑" : "Price";
 }
 
 function renderAisleBanner(vm) {
@@ -111,7 +169,6 @@ function renderAisleBanner(vm) {
   const inUniverse = vm.universe.find((u) => u.sku === raw.sku);
   let headline = "";
   let sub = "";
-
   let altBottle = null;
 
   if (inUniverse) {
@@ -123,37 +180,32 @@ function renderAisleBanner(vm) {
     } else {
       altBottle = findBetterAlternative(inUniverse, vm);
       headline = `${inUniverse.title} (€${inUniverse.price_eur.toFixed(2)}, ${inUniverse.rating.toFixed(1)}★) sits ${inUniverse.gap.toFixed(1)}★ below the best at this price (${inUniverse.frontierRating.toFixed(1)}★).`;
-      if (altBottle) {
-        const diffEur = (inUniverse.price_eur - altBottle.price_eur).toFixed(2);
-        const diffStar = (altBottle.rating - inUniverse.rating).toFixed(1);
-        sub =
-          altBottle.price_eur < inUniverse.price_eur
-            ? `In the band instead: ${altBottle.title} (€${altBottle.price_eur.toFixed(2)}, ${altBottle.rating.toFixed(1)}★), +${diffStar}★ higher for €${diffEur} less.`
-            : `In the band at the same price: ${altBottle.title} (€${altBottle.price_eur.toFixed(2)}, ${altBottle.rating.toFixed(1)}★).`;
-      } else {
-        sub = "Pinned with a dashed ring on the chart.";
-      }
+      if (!altBottle) sub = "Pinned with a dashed ring on the chart.";
     }
   } else if (raw.match_status === "private_label") {
     headline = `${raw.title} (€${raw.price_eur.toFixed(2)}) is an Albert Heijn private-label bottling with no Vivino match.`;
-    sub = "Private-label bottles are excluded from the Vivino band rather than guessed.";
+    sub = "Private-label bottles are excluded rather than guessed.";
   } else if (!raw.is_standard_75cl) {
     headline = `${raw.title} (${raw.size}, €${raw.price_eur.toFixed(2)}) is not a standard 75 cl bottle.`;
     sub = raw.rating
-      ? `Vivino rating: ${raw.rating.toFixed(1)}★ (${formatReviews(raw.ratings_count)}). Excluded from the per-bottle 75 cl chart.`
-      : "Excluded from the per-bottle 75 cl chart.";
+      ? `Vivino rating: ${raw.rating.toFixed(1)}★ (${formatReviews(raw.ratings_count)}). Excluded from the 75 cl bottle chart.`
+      : "Excluded from the 75 cl bottle chart.";
   } else {
     headline = `${raw.title} (€${raw.price_eur.toFixed(2)}) has no verified Vivino match with 100+ reviews yet.`;
     sub = raw.rating
       ? `Matched on Vivino at ${raw.rating.toFixed(1)}★ (${formatReviews(raw.ratings_count)}), below the 100-review floor.`
-      : "Unmatched bottles are omitted from the value band.";
+      : "Unmatched bottles are omitted from the chart.";
   }
 
   $("aisle-banner-body").textContent = headline;
   const subEl = $("aisle-banner-sub");
   if (altBottle) {
     subEl.innerHTML = "";
-    subEl.append(document.createTextNode(altBottle.price_eur < inUniverse.price_eur ? "In the band instead: " : "In the band at the same price: "));
+    subEl.append(
+      document.createTextNode(
+        altBottle.price_eur < inUniverse.price_eur ? "In the band instead: " : "In the band at the same price: "
+      )
+    );
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "inline-link-btn";
@@ -171,15 +223,24 @@ function renderAisleBanner(vm) {
   banner.hidden = false;
 }
 
-function priceSubHtml(w) {
+function priceBlockHtml(w) {
   if (w.price_was_eur) {
     const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
-    return `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span><span class="offer-tag">−${pct}%</span>`;
+    return `
+      <div class="price-line">
+        <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
+        <span class="price-main">€${w.price_eur.toFixed(2)}</span>
+      </div>
+      <div class="price-sub"><span class="bonus-pill">BONUS −${pct}%</span></div>
+    `;
   }
   if (w.card_price_eur) {
-    return `€${w.card_price_eur.toFixed(2)} Gall card`;
+    return `
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-sub">€${w.card_price_eur.toFixed(2)} Gall card</div>
+    `;
   }
-  return "";
+  return `<div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>`;
 }
 
 function renderTableAndMobile(vm) {
@@ -196,8 +257,8 @@ function renderTableAndMobile(vm) {
     mlist.hidden = true;
     empty.hidden = false;
     $("empty-msg").textContent = state.offerOnly
-      ? `No bottles in the value band between €${state.minPrice} and €${Math.min(state.maxPrice, vm.maxUniversePrice)} are on bonus right now.`
-      : `No bottles in the value band sit between €${state.minPrice} and €${Math.min(state.maxPrice, vm.maxUniversePrice)}.`;
+      ? `No bottles in the value band between €${Math.round(state.minPrice)} and €${Math.round(Math.min(state.maxPrice, vm.maxUniversePrice))} are on bonus right now.`
+      : `No bottles in the value band sit between €${Math.round(state.minPrice)} and €${Math.round(Math.min(state.maxPrice, vm.maxUniversePrice))}.`;
     return;
   }
 
@@ -207,9 +268,7 @@ function renderTableAndMobile(vm) {
 
   for (const w of vm.tableRows) {
     const origin = formatOrigin(w);
-    const taste = formatTasteLabel(w);
     const store = formatStore(w);
-    const subPrice = priceSubHtml(w);
     const hlClass =
       state.selectedSku === w.sku
         ? " is-selected"
@@ -230,20 +289,27 @@ function renderTableAndMobile(vm) {
           </div>
         </div>
       </td>
-      <td class="cell-text">${taste}</td>
+      <td><span class="style-hint" tabindex="0">${w.styleInfo.label}</span></td>
       <td class="cell-muted">${store}</td>
       <td class="num">
         <div class="rating-main">${w.rating.toFixed(1)}<span class="rating-star">★</span></div>
         <div class="rating-sub">${formatReviews(w.ratings_count)}</div>
       </td>
-      <td class="num">
-        <div class="price-main">€${w.price_eur.toFixed(2)}</div>
-        ${subPrice ? `<div class="price-sub">${subPrice}</div>` : ""}
-      </td>
+      <td class="num">${priceBlockHtml(w)}</td>
       <td class="num">
         <a class="buy-link" href="${w.ah_url || "#"}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
       </td>
     `;
+    const styleEl = tr.querySelector(".style-hint");
+    styleEl.addEventListener("pointerenter", () => showStylePopover(styleEl, w.styleInfo.description));
+    styleEl.addEventListener("pointerleave", hideStylePopover);
+    styleEl.addEventListener("focus", () => showStylePopover(styleEl, w.styleInfo.description));
+    styleEl.addEventListener("blur", hideStylePopover);
+    styleEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showStylePopover(styleEl, w.styleInfo.description);
+    });
+
     tr.querySelector(".buy-link").addEventListener("click", (e) => e.stopPropagation());
     tr.addEventListener("pointerenter", () => setHoveredSku(w.sku));
     tr.addEventListener("pointerleave", () => setHoveredSku(null));
@@ -253,6 +319,11 @@ function renderTableAndMobile(vm) {
     const mr = document.createElement("article");
     mr.className = `m-row${hlClass}`;
     mr.dataset.sku = String(w.sku);
+    const mobilePrice = w.price_was_eur
+      ? `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="bonus-pill">BONUS −${Math.round((1 - w.price_eur / w.price_was_eur) * 100)}%</span>`
+      : w.card_price_eur
+        ? `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.card_price_eur.toFixed(2)} Gall card</span>`
+        : `<span class="price-main">€${w.price_eur.toFixed(2)}</span>`;
     mr.innerHTML = `
       <img class="bottle-img" src="${w.image_url || ""}" alt="${w.title}" loading="lazy" />
       <div>
@@ -263,15 +334,17 @@ function renderTableAndMobile(vm) {
         <div class="rating-main">${w.rating.toFixed(1)}<span class="rating-star">★</span></div>
         <div class="rating-sub">${formatReviewsShort(w.ratings_count)} reviews</div>
       </div>
-      <div class="m-meta">${taste} · ${store}</div>
+      <div class="m-meta"><span class="style-hint" tabindex="0">${w.styleInfo.label}</span> · ${store}</div>
       <div class="m-foot">
-        <div>
-          <span class="price-main">€${w.price_eur.toFixed(2)}</span>
-          ${subPrice ? `<span class="price-sub" style="margin-left:6px">${subPrice}</span>` : ""}
-        </div>
+        <div class="m-price-wrap">${mobilePrice}</div>
         <a class="buy-link" href="${w.ah_url || "#"}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
       </div>
     `;
+    const mStyleEl = mr.querySelector(".style-hint");
+    mStyleEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showStylePopover(mStyleEl, w.styleInfo.description);
+    });
     mr.querySelector(".buy-link").addEventListener("click", (e) => e.stopPropagation());
     mr.addEventListener("click", () => openDrawer(w));
     mlist.appendChild(mr);
@@ -281,27 +354,16 @@ function renderTableAndMobile(vm) {
 function setHoveredSku(sku) {
   if (state.hoveredSku === sku) return;
   state.hoveredSku = sku;
-  // Sync table row highlight cleanly without re-creating the table DOM
   for (const row of document.querySelectorAll("#wine-tbody tr")) {
     row.classList.toggle("is-highlighted", Number(row.dataset.sku) === sku);
   }
-  if (lastVm) {
-    renderBandChart({
-      svg: $("band-svg"),
-      tooltip: $("chart-tooltip"),
-      vm: lastVm,
-      state,
-      onWindowChange: handleWindowChange,
-      onHoverSku: setHoveredSku,
-      onSelectSku: handleSelectSku,
-    });
-  }
+  chart?.updateVisuals(state);
 }
 
-function handleWindowChange(nextMin, nextMax) {
+function handleWindowLive(nextMin, nextMax) {
   state.minPrice = nextMin;
   state.maxPrice = nextMax;
-  render();
+  render({ rebuildChart: false });
 }
 
 function handleSelectSku(sku) {
@@ -309,7 +371,7 @@ function handleSelectSku(sku) {
   if (!bottle) return;
   state.selectedSku = sku;
   openDrawer(bottle);
-  render();
+  chart?.updateVisuals(state);
 }
 
 function openDrawer(w) {
@@ -321,7 +383,7 @@ function openDrawer(w) {
   $("drawer-img").src = w.image_url || "";
   $("drawer-img").alt = w.title;
   $("drawer-title").textContent = w.title;
-  $("drawer-sub").textContent = formatOrigin(w) || (w.vivino_name || "");
+  $("drawer-sub").textContent = formatOrigin(w) || w.vivino_name || "";
 
   const bandNote = vmPoint
     ? vmPoint.inBand
@@ -332,7 +394,7 @@ function openDrawer(w) {
       : "Outside standard 75 cl band";
 
   const priceNote = w.price_was_eur
-    ? `€${w.price_eur.toFixed(2)} (was €${w.price_was_eur.toFixed(2)})`
+    ? `€${w.price_eur.toFixed(2)} (was €${w.price_was_eur.toFixed(2)}, Bonus)`
     : w.card_price_eur
       ? `€${w.price_eur.toFixed(2)} (€${w.card_price_eur.toFixed(2)} with Gall & Gall card)`
       : `€${w.price_eur.toFixed(2)}`;
@@ -352,10 +414,7 @@ function openDrawer(w) {
   }
 
   $("drawer-kv").innerHTML = kvRows
-    .map(
-      ([k, v]) =>
-        `<div class="kv-row"><span class="kv-label">${k}</span><span class="kv-val">${v}</span></div>`
-    )
+    .map(([k, v]) => `<div class="kv-row"><span class="kv-label">${k}</span><span class="kv-val">${v}</span></div>`)
     .join("");
 
   const meters = [
@@ -399,79 +458,96 @@ function openDrawer(w) {
 function closeDrawer() {
   $("drawer-backdrop").hidden = true;
   state.selectedSku = null;
-  render();
+  chart?.updateVisuals(state);
 }
 
-function render() {
+function render({ rebuildChart = true } = {}) {
+  document.body.dataset.wineType = state.wineType;
   const vm = computeViewModel(allWines, state);
   lastVm = vm;
 
-  // Clamp window max to current universe max when switching from Red (€58) to Rosé (€18)
   if (state.maxPrice > vm.maxUniversePrice && state.maxPrice < LOG_MAX_PRICE) {
     state.maxPrice = vm.maxUniversePrice;
   }
 
-  renderTypeNav(vm);
-  renderPresets(vm);
+  if (rebuildChart) {
+    renderTypeNav(vm);
+    renderStyleChips(vm);
+  }
+  renderPresetsAndInputs(vm);
+  renderSortHeaders();
 
-  const typeLabel = WINE_TYPES.find((t) => t.id === state.wineType)?.label.toLowerCase() || "wines";
   const rangeTxt = formatPriceRange(state.minPrice, state.maxPrice, vm.maxUniversePrice);
   $("legend-selected-count").textContent = String(vm.tableRows.length);
   $("legend-pinned").hidden = !(state.pinnedSku && vm.universe.some((u) => u.sku === state.pinnedSku));
-  $("window-count").innerHTML = `<strong>${vm.tableRows.length}</strong> ${typeLabel} in band · <strong>${rangeTxt}</strong> (sorted by price)`;
+  $("window-count").innerHTML = `<strong>${vm.tableRows.length}</strong> in band · <strong>${rangeTxt}</strong>`;
 
-  // Concise one-line empirical takeaway for current universe
   if (vm.frontier.length >= 2) {
     const topR = vm.frontier[vm.frontier.length - 1].rating.toFixed(1);
     const knee = vm.frontier.find((f) => f.rating >= vm.frontier[vm.frontier.length - 1].rating - 0.25);
     $("chart-takeaway").textContent = knee
-      ? `${vm.universe.length} matched bottles · reaches ${knee.rating.toFixed(1)}★ at €${knee.price_eur.toFixed(2)} (top ${topR}★)`
-      : `${vm.universe.length} matched bottles`;
+      ? `${vm.universe.length} matched · hits ${knee.rating.toFixed(1)}★ at €${knee.price_eur.toFixed(2)} (top ${topR}★)`
+      : `${vm.universe.length} matched`;
   } else {
-    $("chart-takeaway").textContent = `${vm.universe.length} matched bottles`;
+    $("chart-takeaway").textContent = `${vm.universe.length} matched`;
   }
 
-  renderBandChart({
-    svg: $("band-svg"),
-    tooltip: $("chart-tooltip"),
-    vm,
-    state,
-    onWindowChange: handleWindowChange,
-    onHoverSku: setHoveredSku,
-    onSelectSku: handleSelectSku,
-  });
+  if (rebuildChart) {
+    chart.renderFull(vm, state);
+  } else {
+    chart.updateVisuals(state);
+  }
 
   renderAisleBanner(vm);
   renderTableAndMobile(vm);
 }
 
 function wireEvents() {
-  $("dry-only").addEventListener("change", (e) => {
-    state.dryOnly = e.target.checked;
-    render();
-  });
   $("ah-only").addEventListener("change", (e) => {
     state.ahOnly = e.target.checked;
-    render();
+    render({ rebuildChart: true });
   });
-  $("offer-only").addEventListener("change", (e) => {
-    state.offerOnly = e.target.checked;
-    render();
+
+  $("offer-only").addEventListener("click", () => {
+    state.offerOnly = !state.offerOnly;
+    render({ rebuildChart: false });
+  });
+
+  const applyManualInputs = () => {
+    const maxCap = lastVm?.maxUniversePrice || LOG_MAX_PRICE;
+    const rawMin = Number($("min-price-input").value);
+    const rawMax = Number($("max-price-input").value);
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) return;
+    const nextMin = Math.max(LOG_MIN_PRICE, Math.min(maxCap - 1, rawMin));
+    const nextMax = Math.max(nextMin + 1, Math.min(maxCap, rawMax));
+    state.minPrice = nextMin;
+    state.maxPrice = nextMax;
+    render({ rebuildChart: false });
+  };
+  $("min-price-input").addEventListener("change", applyManualInputs);
+  $("max-price-input").addEventListener("change", applyManualInputs);
+
+  $("sort-rating").addEventListener("click", () => {
+    state.sortBy = "rating";
+    render({ rebuildChart: false });
+  });
+  $("sort-price").addEventListener("click", () => {
+    state.sortBy = "price";
+    render({ rebuildChart: false });
   });
 
   $("reset-range-btn").addEventListener("click", () => {
     state.minPrice = LOG_MIN_PRICE;
     state.maxPrice = lastVm?.maxUniversePrice || LOG_MAX_PRICE;
     state.offerOnly = false;
-    $("offer-only").checked = false;
-    render();
+    render({ rebuildChart: false });
   });
 
   $("clear-pin-btn").addEventListener("click", () => {
     state.pinnedSku = null;
     state.pinnedRawBottle = null;
     $("aisle-search").value = "";
-    render();
+    render({ rebuildChart: false });
   });
 
   $("drawer-close").addEventListener("click", closeDrawer);
@@ -479,7 +555,15 @@ function wireEvents() {
     if (e.target === $("drawer-backdrop")) closeDrawer();
   });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("drawer-backdrop").hidden) closeDrawer();
+    if (e.key === "Escape") {
+      hideStylePopover();
+      if (!$("drawer-backdrop").hidden) closeDrawer();
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search-wrap")) $("search-results").hidden = true;
+    if (!e.target.closest(".style-hint") && !e.target.closest(".style-chip")) hideStylePopover();
   });
 
   // Live aisle search across all 814 active AH + Gall SKUs
@@ -519,40 +603,38 @@ function wireEvents() {
         input.value = w.title;
         if (["red", "white", "rose", "sparkling"].includes(w.wine_type)) {
           state.wineType = w.wine_type;
+          state.styleFilter = "all";
         }
         state.pinnedSku = w.sku;
         state.pinnedRawBottle = w;
-        render();
+        render({ rebuildChart: true });
       });
       resultsBox.appendChild(btn);
     }
     resultsBox.hidden = false;
   });
 
-  document.addEventListener("click", (e) => {
-    if (!e.target.closest(".search-wrap")) resultsBox.hidden = true;
-  });
-
   let resizeTimer;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => render(), 100);
+    resizeTimer = setTimeout(() => render({ rebuildChart: true }), 120);
   });
 }
 
 async function init() {
+  chart = createBandChart({
+    svg: $("band-svg"),
+    tooltip: $("chart-tooltip"),
+    onWindowLive: handleWindowLive,
+    onHoverSku: setHoveredSku,
+    onSelectSku: handleSelectSku,
+  });
   wireEvents();
-  const [winesRes, sumRes] = await Promise.all([
-    fetch("./data/wines.json"),
-    fetch("./data/summary.json"),
-  ]);
-  const winesJson = await winesRes.json();
-  summary = await sumRes.json();
-  allWines = winesJson.wines || [];
-  generatedDate = formatDate(summary.generated_at);
 
-  $("footer-meta").textContent = `Albert Heijn & Gall & Gall (${generatedDate}) · ${summary.total_active_skus} active SKUs checked · Vivino all-vintage ratings (min. 100 reviews)`;
-  render();
+  const winesRes = await fetch("./data/wines.json");
+  const winesJson = await winesRes.json();
+  allWines = winesJson.wines || [];
+  render({ rebuildChart: true });
 }
 
 init().catch((err) => {

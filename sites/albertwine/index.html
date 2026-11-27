@@ -4,50 +4,55 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Albert Wine | Best-Value Albert Heijn &amp; Gall &amp; Gall Wines on Vivino</title>
+  <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/app.css" />
 </head>
-<body>
-  <div class="page">
+<body data-wine-type="red">
 
-    <!-- Zone 1: Universe controls (choose which wines exist and recompute the band) -->
-    <header class="masthead">
-      <div class="masthead-left">
+  <!-- Full-bleed burgundy header bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
         <h1 class="brand">Albert Wine</h1>
         <nav class="type-nav" id="type-nav" role="tablist" aria-label="Wine type"></nav>
       </div>
-      <div class="masthead-right">
-        <div class="universe-toggles" aria-label="Filter wine universe">
-          <label class="check-toggle">
-            <input type="checkbox" id="dry-only" />
-            <span>Dry only</span>
-          </label>
-          <label class="check-toggle">
-            <input type="checkbox" id="ah-only" />
-            <span>Hide Gall &amp; Gall</span>
-          </label>
-        </div>
-        <div class="search-wrap">
-          <input
-            type="search"
-            id="aisle-search"
-            class="search-input"
-            aria-label="Check any bottle in the aisle"
-            placeholder="Check any bottle in the aisle..."
-            autocomplete="off"
-          />
-          <div class="search-results" id="search-results" hidden></div>
-        </div>
+      <div class="search-wrap">
+        <input
+          type="search"
+          id="aisle-search"
+          class="search-input"
+          aria-label="Check any bottle in the aisle"
+          placeholder="Check any bottle in the aisle..."
+          autocomplete="off"
+        />
+        <div class="search-results" id="search-results" hidden></div>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <!-- Zone 2: Primary object — Interactive log-price Value Band Chart -->
+  <div class="page">
+
+    <!-- Zone 1: Style filters + store scope (recompute the value band) -->
+    <div class="style-bar">
+      <div class="style-chips-wrap">
+        <span class="style-label">Style:</span>
+        <div class="style-chips" id="style-chips" role="group" aria-label="Wine taste style"></div>
+      </div>
+      <label class="outer-toggle">
+        <input type="checkbox" id="ah-only" />
+        <span>Hide Gall &amp; Gall</span>
+      </label>
+    </div>
+
+    <!-- Zone 2: Primary object - Interactive log-price Value Band Chart -->
     <section class="chart-surface" aria-label="Price versus Vivino rating value band">
       <div class="chart-head">
         <div class="chart-legend">
-          <span class="lg-item"><span class="lg-band"></span><span>Best-value band (within 0.15★ of top at each price)</span></span>
+          <span class="lg-item"><span class="lg-band"></span><span>Best-value band (top 0.15★)</span></span>
           <span class="lg-item"><span class="lg-dot-solid"></span><span>In range (<span id="legend-selected-count">0</span>)</span></span>
-          <span class="lg-item"><span class="lg-dot-hollow"></span><span>Other prices in band</span></span>
+          <span class="lg-item"><span class="lg-dot-bonus"></span><span>Bonus</span></span>
+          <span class="lg-item"><span class="lg-dot-hollow"></span><span>Other prices</span></span>
           <span class="lg-item"><span class="lg-dot-below"></span><span>Below band</span></span>
           <span class="lg-item" id="legend-pinned" hidden><span class="lg-dot-pinned"></span><span>Searched bottle</span></span>
         </div>
@@ -59,20 +64,31 @@
         <div class="chart-tooltip" id="chart-tooltip" hidden></div>
       </div>
 
-      <!-- Window controls attached directly beneath the chart X-axis (select within the band) -->
+      <!-- Budget window controls attached beneath the chart X-axis -->
       <div class="window-strip">
         <div class="window-left">
           <div class="preset-group" id="preset-group" role="group" aria-label="Price range presets"></div>
-          <label class="check-toggle">
-            <input type="checkbox" id="offer-only" />
+          <div class="range-inputs" aria-label="Custom price range in euros">
+            <label class="euro-field">
+              <span>€</span>
+              <input type="number" id="min-price-input" min="2" max="75" step="1" aria-label="Minimum price in euros" />
+            </label>
+            <span class="range-sep">to</span>
+            <label class="euro-field">
+              <span>€</span>
+              <input type="number" id="max-price-input" min="3" max="75" step="1" aria-label="Maximum price in euros" />
+            </label>
+          </div>
+          <button type="button" class="bonus-toggle" id="offer-only" aria-pressed="false">
+            <span class="bonus-toggle-dot"></span>
             <span>Bonus only</span>
-          </label>
+          </button>
         </div>
         <div class="window-count" id="window-count"></div>
       </div>
     </section>
 
-    <!-- Pinned comparison banner when user searches a bottle -->
+    <!-- Pinned aisle-check banner when user searches a bottle -->
     <aside class="aisle-banner" id="aisle-banner" hidden aria-live="polite">
       <div>
         <div class="aisle-banner-body" id="aisle-banner-body"></div>
@@ -81,7 +97,7 @@
       <button type="button" class="btn-quiet" id="clear-pin-btn">Clear pin</button>
     </aside>
 
-    <!-- Zone 3: Aligned price-sorted table (exact 1:1 match with solid chart dots) -->
+    <!-- Zone 3: Aligned wine-label table (exact 1:1 match with solid chart dots) -->
     <main class="table-wrap">
       <table class="wine-table" id="wine-table" aria-label="Best-value wines in selected price range">
         <colgroup>
@@ -95,10 +111,14 @@
         <thead>
           <tr>
             <th>Wine</th>
-            <th>Taste</th>
+            <th>Style</th>
             <th>Store</th>
-            <th class="num">Vivino</th>
-            <th class="num">Price</th>
+            <th class="num">
+              <button type="button" class="sort-btn" id="sort-rating" data-sort="rating">Vivino ↓</button>
+            </th>
+            <th class="num">
+              <button type="button" class="sort-btn" id="sort-price" data-sort="price">Price</button>
+            </th>
             <th class="num">Buy</th>
           </tr>
         </thead>
@@ -113,12 +133,10 @@
       </div>
     </main>
 
-    <footer>
-      <span id="footer-meta">Loading catalogue...</span>
-      <span>Open shelf prices ranked (Gall &amp; Gall card discounts noted separately) · Drag chart axis handles to adjust range</span>
-    </footer>
-
   </div>
+
+  <!-- Shared floating hover/tap tooltip for style descriptions -->
+  <div class="style-popover" id="style-popover" role="tooltip" hidden></div>
 
   <!-- Bottle detail slide-over drawer -->
   <div class="drawer-backdrop" id="drawer-backdrop" hidden>
