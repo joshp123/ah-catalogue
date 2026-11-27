@@ -272,6 +272,16 @@ var defaultDutchStaples = []BasketSeed{
 	{505213, 8},  // AH Tissues balsem
 	{395960, 18}, // AH Spinazie 400g
 	{553974, 10}, // Quaker Cruesli 800g
+	{1525, 52},   // AH Halfvolle melk 1L
+	{588275, 26}, // AH Scharreleieren 12 stuks
+	{54074, 36},  // AH Komkommer
+	{80583, 24},  // AH Elstar appels per kilo
+	{4083, 18},   // AH Gele uien 1kg
+	{461685, 10}, // AH Pindakaas naturel 600g
+	{62028, 20},  // AH Spaghetti 500g
+	{80148, 12},  // AH Basmatirijst 400g
+	{59670, 14},  // AH Goudse jong belegen 48+ stuk
+	{459008, 18}, // AH Volkoren pita's 5 stuks
 }
 
 // CleanSizeChanges filters notation-only edits, approximate weights, drained-vs-gross flips,
@@ -297,8 +307,8 @@ func CleanSizeChanges(raw []rawSizeRow, intervalLookup func(sku int64, day int) 
 		if math.Abs(ratio-1.0) < 0.02 {
 			continue
 		}
-		// Reject gross-vs-drained weight flips or multipack recodes (>1.60x or <0.62x; e.g. mozzarella 220g->125g = 0.568).
-		if ratio > 1.60 || ratio < 0.62 {
+		// Reject gross-vs-drained weight flips or multipack recodes (>=1.55x or <=0.65x; e.g. mozzarella 220g<->125g).
+		if ratio >= 1.55 || ratio <= 0.65 {
 			continue
 		}
 		day, ok := dayFromISO(r.ChangedDate)
@@ -1316,17 +1326,28 @@ func buildPersonalBundle(
 		}
 	}
 
-	// Optional household staple register (needs.tsv / products.tsv) for SKU-switch notes.
+	// Optional household staple register (products.tsv: product_id, store, name, need_id, ...) for SKU-switch notes.
 	skuToNeed := make(map[int64]string)
 	if opts.ProductsTSV != "" {
 		if recs, err := readTSV(opts.ProductsTSV); err == nil {
 			for _, r := range recs {
+				need := strings.TrimSpace(r["need_id"])
+				if need == "" {
+					need = strings.TrimSpace(r["need"])
+				}
+				if need == "" {
+					continue
+				}
 				idStr := strings.TrimPrefix(strings.TrimSpace(r["sku"]), "wi")
 				if idStr == "" {
 					idStr = strings.TrimPrefix(strings.TrimSpace(r["ah_sku"]), "wi")
 				}
 				if sku, err := strconv.ParseInt(idStr, 10, 64); err == nil && sku > 0 {
-					if need := strings.TrimSpace(r["need"]); need != "" {
+					skuToNeed[sku] = need
+					continue
+				}
+				if name := strings.TrimSpace(r["name"]); name != "" {
+					for _, sku := range titleToSKUs[normTitle(name)] {
 						skuToNeed[sku] = need
 					}
 				}
