@@ -1,0 +1,54 @@
+{
+  "generated_at": "2026-11-27T18:00:35Z",
+  "total_active_skus": 814,
+  "by_type": {
+    "sparkling": {
+      "total": 81,
+      "matched": 69,
+      "matched_75cl_100plus": 60,
+      "private_label": 5,
+      "unmatched": 7,
+      "with_taste": 68
+    },
+    "white": {
+      "total": 324,
+      "matched": 204,
+      "matched_75cl_100plus": 189,
+      "private_label": 62,
+      "unmatched": 58,
+      "with_taste": 192
+    },
+    "fortified": {
+      "total": 38,
+      "matched": 27,
+      "matched_75cl_100plus": 18,
+      "private_label": 9,
+      "unmatched": 2,
+      "with_taste": 25
+    },
+    "red": {
+      "total": 275,
+      "matched": 194,
+      "matched_75cl_100plus": 184,
+      "private_label": 35,
+      "unmatched": 46,
+      "with_taste": 192
+    },
+    "rose": {
+      "total": 92,
+      "matched": 45,
+      "matched_75cl_100plus": 39,
+      "private_label": 19,
+      "unmatched": 28,
+      "with_taste": 44
+    },
+    "dessert": {
+      "total": 4,
+      "matched": 4,
+      "matched_75cl_100plus": 1,
+      "private_label": 0,
+      "unmatched": 0,
+      "with_taste": 3
+    }
+  }
+}

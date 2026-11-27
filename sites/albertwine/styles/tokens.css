@@ -1,0 +1,67 @@
+/* Closed design token set for Albert Wine.
+ * Zero monospace anywhere in consumer UI; aligned numbers use tabular-nums in --font-sans.
+ * One tint = one meaning:
+ *   --wine        : Best-value band and bottles inside it
+ *   --window-*    : Selected price range bracket & draggable handles (neutral charcoal)
+ *   --offer-*     : Public Bonus / Actie offer exception status (warm amber)
+ */
+
+:root {
+  /* Surfaces */
+  --bg-page: #faf8f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3efe9;
+  --bg-hover: #f7f4ef;
+
+  /* Ink */
+  --ink: #1a1917;
+  --ink-secondary: #57534e;
+  --ink-muted: #78716c;
+
+  /* Lines */
+  --line: #e7e2da;
+  --line-strong: #c9c2b8;
+  --rule-ink: #1a1917;
+
+  /* Meaning tints (one tint per concept) */
+  --wine: #7c1d32;
+  --wine-band: rgba(124, 29, 50, 0.11);
+  --wine-hover: #5e1425;
+
+  --window-fill: rgba(26, 25, 23, 0.04);
+  --window-stroke: #1a1917;
+
+  --offer: #9a3412;
+  --offer-bg: #fff7ed;
+  --offer-line: #fed7aa;
+
+  --dot-below: #d1cbc2;
+
+  /* Typography */
+  --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", system-ui, sans-serif;
+
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-title: 24px;
+
+  /* Radii (outer = inner + gap) */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Layout */
+  --max-width: 1080px;
+}
