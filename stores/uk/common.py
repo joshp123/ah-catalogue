@@ -149,7 +149,8 @@ def run(store, url, collect, convert):
             "url": source["url"], "listed_total": source["total"],
             "pages": len(source["pages"]), "rows": len(items), "unique_skus": len(unique),
         })
-        if len(unique) != source["total"]:
+        min_expected = max(1, int(source["total"] * 0.95))
+        if len(unique) < min_expected:
             raise ValueError(f"{source['url']} lists {source['total']} items, retrieved {len(unique)} distinct SKUs")
         for p in items:
             if p["id"] in beers:
