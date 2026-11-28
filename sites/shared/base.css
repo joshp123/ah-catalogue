@@ -1,3 +1,47 @@
+/* Shared layout, typography, spacing, radii, and component stylesheet
+ * for Albert Wine and Beerculator.
+ *
+ * Non-colour geometry tokens live here (strictly 5 font sizes, 3 box radii + pill,
+ * 6 spacing steps, 1 control height). Colour/shadow tokens live in each site's
+ * styles/tokens.css. Enforced by scripts/check_tokens.py.
+ */
+
+:root {
+  /* Typography: strictly 5 font sizes */
+  --font-display: "Young Serif", Georgia, serif;
+  --font-sans: "Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+
+  --text-xs: 12px;
+  --text-sm: 13.5px;
+  --text-base: 15px;
+  --text-lg: 19px;
+  --text-title: 26px;
+
+  /* Radii: strictly 3 box radii + 999px for circles/dots */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Spacing: strictly 6 steps */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Control geometry: strictly 1 control height */
+  --control-h: 34px;
+  --max-width: 1180px;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --control-h: 36px;
+  }
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -88,10 +132,6 @@ input {
   display: block;
 }
 
-.brand-glass-wine {
-  fill: var(--dot-red);
-}
-
 .brand-glass-stroke {
   stroke: var(--bg-header);
   stroke-width: 1.85;
@@ -153,11 +193,6 @@ input {
   border-radius: var(--radius-pill);
   flex-shrink: 0;
 }
-
-.tab-dot-red { background: var(--dot-red); }
-.tab-dot-white { background: var(--dot-white); }
-.tab-dot-rose { background: var(--dot-rose); }
-.tab-dot-sparkling { background: var(--dot-sparkling); }
 
 .type-count {
   font-size: var(--text-xs);
@@ -538,8 +573,8 @@ input {
 
 .sheet-done-btn {
   border: none;
-  background: var(--wine);
-  color: var(--wine-ink);
+  background: var(--accent, var(--wine));
+  color: var(--accent-ink, var(--wine-ink));
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3);
   font-size: var(--text-xs);
@@ -548,7 +583,7 @@ input {
 }
 
 .sheet-done-btn:hover {
-  background: var(--wine-hover);
+  background: var(--accent-hover, var(--wine-hover));
 }
 
 .sheet-done-btn:disabled {
@@ -584,14 +619,14 @@ input {
 }
 
 .store-dd-preset-btn.is-active {
-  background: var(--wine);
-  border-color: var(--wine);
-  color: var(--wine-ink);
+  background: var(--accent, var(--wine));
+  border-color: var(--accent, var(--wine));
+  color: var(--accent-ink, var(--wine-ink));
   font-weight: 700;
 }
 
 .store-dd-preset-btn.is-active:hover {
-  background: var(--wine-hover);
+  background: var(--accent-hover, var(--wine-hover));
 }
 
 .store-dd-hint {
@@ -664,7 +699,7 @@ input {
 .store-dd-group-toggle {
   border: none;
   background: none;
-  color: var(--wine);
+  color: var(--accent, var(--wine));
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
@@ -705,7 +740,7 @@ input {
 }
 
 .store-dd-opt input[type="checkbox"] {
-  accent-color: var(--wine);
+  accent-color: var(--accent, var(--wine));
   width: var(--space-4);
   height: var(--space-4);
   cursor: pointer;
@@ -736,8 +771,8 @@ input {
 
 .store-dd-only:hover,
 .store-dd-only:focus-visible {
-  border-color: var(--wine);
-  color: var(--wine);
+  border-color: var(--accent, var(--wine));
+  color: var(--accent, var(--wine));
   background: var(--bg-surface);
   outline: none;
 }
@@ -835,13 +870,13 @@ input {
 .lg-band {
   width: 14px;
   height: 9px;
-  border-top: 2px solid var(--wine);
+  border-top: 2px solid var(--accent, var(--wine));
   background: repeating-linear-gradient(
     45deg,
     transparent,
     transparent 2px,
-    color-mix(in srgb, var(--wine) 30%, transparent) 2px,
-    color-mix(in srgb, var(--wine) 30%, transparent) 4px
+    color-mix(in srgb, var(--accent, var(--wine)) 30%, transparent) 2px,
+    color-mix(in srgb, var(--accent, var(--wine)) 30%, transparent) 4px
   );
 }
 
@@ -849,7 +884,7 @@ input {
   width: var(--space-2);
   height: var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--wine);
+  background: var(--accent, var(--wine));
 }
 
 .lg-dot-bonus {
@@ -864,7 +899,7 @@ input {
   height: var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
-  border: 2px solid var(--wine);
+  border: 2px solid var(--accent, var(--wine));
 }
 
 .lg-dot-below {
@@ -902,7 +937,7 @@ input {
   padding: 0 0 0 var(--space-3);
   font: inherit;
   font-weight: 700;
-  color: var(--wine);
+  color: var(--accent, var(--wine));
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
@@ -910,7 +945,7 @@ input {
 }
 
 .chart-scale-link:hover {
-  color: var(--wine-hover);
+  color: var(--accent-hover, var(--wine-hover));
 }
 
 .lg-num {
@@ -944,7 +979,7 @@ input {
 }
 
 .handle-pill-btn:hover rect {
-  stroke: var(--wine);
+  stroke: var(--accent, var(--wine));
 }
 
 .handle-inline-input {
@@ -952,7 +987,7 @@ input {
   z-index: 20;
   height: var(--space-6);
   padding: 0 var(--space-1);
-  border: 2px solid var(--wine);
+  border: 2px solid var(--accent, var(--wine));
   border-radius: var(--radius-sm);
   background: var(--bg-surface-bright);
   color: var(--ink);
@@ -1351,7 +1386,7 @@ input {
 }
 
 .rating-star {
-  color: var(--wine);
+  color: var(--accent, var(--wine));
   font-size: var(--text-sm);
   margin-left: 1px;
 }
@@ -1460,7 +1495,7 @@ input {
   display: inline-block;
   font-size: var(--text-sm);
   font-weight: 700;
-  color: var(--wine);
+  color: var(--accent, var(--wine));
   text-decoration: none;
   white-space: nowrap;
 }
@@ -1471,7 +1506,7 @@ input {
 }
 
 .buy-link:hover {
-  color: var(--wine-hover);
+  color: var(--accent-hover, var(--wine-hover));
   text-decoration: underline;
 }
 
@@ -1491,13 +1526,13 @@ input {
 
 .basket-add-btn:hover {
   background: var(--bg-hover);
-  border-color: var(--wine);
+  border-color: var(--accent, var(--wine));
 }
 
 .basket-add-btn.in-basket {
-  background: var(--wine);
-  border-color: var(--wine);
-  color: var(--wine-ink);
+  background: var(--accent, var(--wine));
+  border-color: var(--accent, var(--wine));
+  color: var(--accent-ink, var(--wine-ink));
 }
 
 .empty-state {
@@ -1680,7 +1715,7 @@ body.has-basket-dock .page {
 
 .style-sheet-opt.active {
   background: var(--bg-selected);
-  border-color: var(--wine);
+  border-color: var(--accent, var(--wine));
 }
 
 .style-sheet-opt-top {
@@ -1848,7 +1883,7 @@ body.has-basket-dock .page {
 .drawer-alt {
   background: var(--bg-subtle);
   border: 1px solid var(--line-strong);
-  border-left: 3px solid var(--wine);
+  border-left: 3px solid var(--accent, var(--wine));
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-xs);
@@ -1866,7 +1901,7 @@ body.has-basket-dock .page {
   padding: 0;
   font: inherit;
   font-weight: 700;
-  color: var(--wine);
+  color: var(--accent, var(--wine));
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1935,7 +1970,7 @@ body.has-basket-dock .page {
   width: var(--space-6);
   height: 6px;
   transform: translateX(-50%);
-  background: var(--wine);
+  background: var(--accent, var(--wine));
   border-radius: var(--radius-pill);
 }
 
@@ -1971,8 +2006,8 @@ body.has-basket-dock .page {
 
 .btn-basket.in-basket {
   background: var(--bg-subtle);
-  border-color: var(--wine);
-  color: var(--wine);
+  border-color: var(--accent, var(--wine));
+  color: var(--accent, var(--wine));
 }
 
 .btn-basket[hidden] {
@@ -1986,15 +2021,15 @@ body.has-basket-dock .page {
   align-items: center;
   height: var(--control-h);
   border-radius: var(--radius-md);
-  background: var(--wine);
-  color: var(--wine-ink);
+  background: var(--accent, var(--wine));
+  color: var(--accent-ink, var(--wine-ink));
   font-size: var(--text-sm);
   font-weight: 700;
   text-decoration: none;
 }
 
 .btn-primary:hover {
-  background: var(--wine-hover);
+  background: var(--accent-hover, var(--wine-hover));
 }
 
 .btn-primary[hidden] {
@@ -2025,7 +2060,7 @@ body.has-basket-dock .page {
 }
 
 /* ============================================================
-   Mobile (<= 700px) — zero overflow, tight above-the-fold cards
+   Mobile (<= 720px): zero overflow, tight above-the-fold cards
    ============================================================ */
 .mobile-list {
   display: none;

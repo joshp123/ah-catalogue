@@ -15,6 +15,7 @@ import {
   formatReviews,
   formatReviewsShort,
   formatStore,
+  formatStoreShort,
   formatVolume,
   getCachedViewModel,
   getOriginParts,
@@ -35,7 +36,7 @@ import {
   reduce,
   safeHttpUrl,
 } from "./state.js";
-import { createBandChart } from "./chart.js";
+import { createBandChart } from "../shared/chart.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1700,6 +1701,10 @@ async function init() {
     onSelectKey: (key) => openDetail(key),
     onSelectCluster: (bottles) => openClusterSheet(bottles),
     onEditHandlePill: (which, box) => openInlineHandleEdit(which, box),
+    options: {
+      formatStoreShort,
+      getStoreShortLabel: (storeId) => getStoreMeta(storeId).shortLabel,
+    },
   });
   wireEvents();
 

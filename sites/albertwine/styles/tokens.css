@@ -1,6 +1,6 @@
-/* Closed design-token contract for Albert Wine.
- * This is the ONLY file allowed to contain raw font-size px, border-radius px,
- * and #hex / rgb() / rgba() colour literals. Enforced by scripts/check_tokens.py.
+/* Colour and theme tokens for Albert Wine.
+ * Layout, typography, radii, spacing, and control height live in sites/shared/base.css.
+ * Enforced by scripts/check_tokens.py.
  */
 
 :root {
@@ -33,7 +33,13 @@
   --line: #e5dbc9;
   --line-strong: #c5b5a2;
 
-  /* Semantic wine accent (overridden per colour tab on body[data-wine-type]) */
+  /* Semantic primary accent (overridden per colour tab on body[data-wine-type]) */
+  --accent: #8a0e28;
+  --accent-hover: #69091d;
+  --tab-accent: #e03152;
+  --accent-ink: #ffffff;
+
+  /* Legacy --wine aliases kept in sync so wine selectors never break */
   --wine: #8a0e28;
   --wine-hover: #69091d;
   --wine-tab-accent: #e03152;
@@ -67,62 +73,47 @@
   --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.30);
   --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.40);
   --shadow-sheet: 0 -10px 32px rgba(0, 0, 0, 0.45);
-
-  /* Typography — strictly 5 font sizes */
-  --font-display: "Young Serif", Georgia, serif;
-  --font-sans: "Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-
-  --text-xs: 12px;
-  --text-sm: 13.5px;
-  --text-base: 15px;
-  --text-lg: 19px;
-  --text-title: 26px;
-
-  /* Radii — strictly 3 box radii + 999px for circles/dots */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
-  --radius-pill: 999px;
-
-  /* Spacing — strictly 6 steps */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-
-  /* Control geometry — strictly 1 control height */
-  --control-h: 34px;
-  --max-width: 1180px;
-}
-
-@media (max-width: 720px) {
-  :root {
-    --control-h: 36px;
-  }
 }
 
 body[data-wine-type="red"] {
+  --accent: #8a0e28;
+  --accent-hover: #69091d;
+  --tab-accent: #e03152;
   --wine: #8a0e28;
   --wine-hover: #69091d;
   --wine-tab-accent: #e03152;
 }
 
 body[data-wine-type="white"] {
+  --accent: #946100;
+  --accent-hover: #704900;
+  --tab-accent: #e0ac2b;
   --wine: #946100;
   --wine-hover: #704900;
   --wine-tab-accent: #e0ac2b;
 }
 
 body[data-wine-type="rose"] {
+  --accent: #b8224e;
+  --accent-hover: #8f183b;
+  --tab-accent: #e34f77;
   --wine: #b8224e;
   --wine-hover: #8f183b;
   --wine-tab-accent: #e34f77;
 }
 
 body[data-wine-type="sparkling"] {
+  --accent: #7a5916;
+  --accent-hover: #5c420e;
+  --tab-accent: #cfb16e;
   --wine: #7a5916;
   --wine-hover: #5c420e;
   --wine-tab-accent: #cfb16e;
 }
+
+/* Wine-specific header icon fill and tab dots */
+.brand-glass-wine { fill: var(--dot-red); }
+.tab-dot-red { background: var(--dot-red); }
+.tab-dot-white { background: var(--dot-white); }
+.tab-dot-rose { background: var(--dot-rose); }
+.tab-dot-sparkling { background: var(--dot-sparkling); }
