@@ -478,8 +478,6 @@ export function computeViewModel(allWines, state) {
   for (const p of points) {
     if (p.inSelection) {
       storeSelectionCounts[p.store] = (storeSelectionCounts[p.store] || 0) + 1;
-    }
-    if (p.inPriceWindow && p.inBand) {
       const prev = storeBestInWindow.get(p.store);
       if (
         !prev ||
