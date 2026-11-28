@@ -834,6 +834,13 @@ input {
   white-space: nowrap;
 }
 
+.bonus-pill-online {
+  color: var(--ink);
+  background: transparent;
+  border: 1.5px solid var(--bonus);
+  padding: 0.5px 5px;
+}
+
 .buy-link {
   display: inline-block;
   font-size: var(--text-sm);

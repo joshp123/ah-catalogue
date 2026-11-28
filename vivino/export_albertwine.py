@@ -18,12 +18,17 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from vivino_sync import AH_WINE_CATEGORY_SQL, DEFAULT_AH_DB, DEFAULT_VIVINO_DB, load_ah_wines
 
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def amsterdam_today() -> str:
+    return datetime.now(ZoneInfo("Europe/Amsterdam")).strftime("%Y-%m-%d")
 
 
 def infer_wine_type(category: str | None, title: str | None, vivino_type: str | None) -> str:
@@ -245,6 +250,8 @@ def main() -> None:
     exported: list[dict[str, Any]] = []
     counts_by_type: dict[str, dict[str, int]] = {}
 
+    today_nl = amsterdam_today()
+
     for a in ah_rows:
         sku = int(a["id"])
         m = matches.get(sku)
@@ -254,27 +261,65 @@ def main() -> None:
         vo = obs_map.get(wid) if wid else None
         vt = tastes_map.get(wid) if wid else None
 
-        # Fix Gall & Gall customer-card-only price leaks
+        promo_elig = (a.get("promo_eligibility") or "").upper()
+        discount_seg = (a.get("discount_segment") or "").upper()
+        discount_desc = a.get("discount_desc")
+        min_qty = int(a.get("min_qualifying_qty") or 1)
+        bonus_start = a.get("bonus_start_date")
+        bonus_end = a.get("bonus_end_date")
+        bonus_period = a.get("bonus_period_desc")
+
         is_card_only = (
-            a.get("discount_segment") == "GALL_CUSTOMER_CARD"
-            or "kaartkorting" in (a.get("discount_desc") or "").lower()
-            or a.get("promo_eligibility") == "card_only"
+            promo_elig in ("GALL_CARD", "CARD_ONLY")
+            or discount_seg == "GALL_CUSTOMER_CARD"
+            or "kaartkorting" in (discount_desc or "").lower()
         )
+        is_online_only = promo_elig == "ONLINE_ONLY" or discount_seg in ("AH_ONLINE_ONLY", "GALL_ONLINE_ONLY")
+
         price_now = float(a["price_now"]) if a.get("price_now") is not None else None
         price_was = float(a["price_was"]) if a.get("price_was") is not None else None
         if price_now is None:
             continue
 
-        if is_card_only and price_was and price_was > price_now:
-            open_price = round(price_was, 2)
-            was_price = None
-            card_price = round(price_now, 2)
-            is_public_offer = False
-        else:
-            open_price = round(price_now, 2)
-            was_price = round(price_was, 2) if (price_was and price_was > price_now) else None
-            card_price = None
-            is_public_offer = was_price is not None
+        has_price_drop = bool(price_was and price_was > price_now)
+        regular_price = round(price_was, 2) if has_price_drop else round(price_now, 2)
+        promo_price = round(price_now, 2) if has_price_drop else None
+
+        is_future_bonus = bool(bonus_start and bonus_start > today_nl)
+        is_expired_bonus = bool(bonus_end and bonus_end < today_nl)
+        is_active_window = not is_future_bonus and not is_expired_bonus
+        is_multibuy = min_qty > 1
+
+        open_price = regular_price
+        was_price = None
+        card_price = None
+        is_public_offer = False
+        is_online_only_offer = False
+        upcoming_bonus = None
+        multibuy_desc = None
+
+        if is_future_bonus:
+            # Never rank or display next week's "vanaf maandag" price as today's shelf price.
+            if promo_price is not None and not is_card_only and not is_multibuy:
+                upcoming_bonus = {
+                    "price_eur": promo_price,
+                    "start_date": bonus_start,
+                    "end_date": bonus_end,
+                    "online_only": is_online_only,
+                    "discount_desc": discount_desc,
+                }
+        elif is_active_window:
+            if is_card_only:
+                if promo_price is not None:
+                    card_price = promo_price
+            elif is_multibuy:
+                # Keep 1-bottle shelf price honest; attach multi-buy label separately.
+                multibuy_desc = discount_desc
+            elif promo_price is not None:
+                open_price = promo_price
+                was_price = regular_price
+                is_public_offer = True
+                is_online_only_offer = is_online_only
 
         vol_ml = parse_volume_ml(a.get("sales_unit_size"))
         is_standard_75cl = bool(vol_ml is not None and 700 <= vol_ml <= 760)
@@ -300,13 +345,21 @@ def main() -> None:
             "volume_ml": vol_ml,
             "is_standard_75cl": is_standard_75cl,
             "price_eur": open_price,
+            "regular_price_eur": regular_price,
+            "promo_price_eur": promo_price,
             "price_was_eur": was_price,
             "card_price_eur": card_price,
             "price_per_75cl_eur": price_per_75cl,
             "is_offer": is_public_offer,
-            "discount_desc": None if is_card_only else a.get("discount_desc"),
-            "bonus_start_date": a.get("bonus_start_date"),
-            "bonus_end_date": a.get("bonus_end_date"),
+            "is_online_only_offer": is_online_only_offer,
+            "promo_eligibility": promo_elig or None,
+            "min_qualifying_qty": min_qty,
+            "multibuy_desc": multibuy_desc,
+            "upcoming_bonus": upcoming_bonus,
+            "discount_desc": None if is_card_only else discount_desc,
+            "bonus_start_date": bonus_start,
+            "bonus_end_date": bonus_end,
+            "bonus_period_desc": bonus_period,
             "image_url": a.get("primary_image_url"),
             "ah_url": f"https://www.ah.nl{a['web_path']}" if a.get("web_path") else None,
             "match_status": status,

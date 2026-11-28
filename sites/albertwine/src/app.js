@@ -16,6 +16,7 @@ import {
   formatReviews,
   formatReviewsShort,
   formatStore,
+  resolveActivePricing,
   searchAllWines,
 } from "./core.js";
 import { createBandChart } from "./chart.js";
@@ -223,21 +224,43 @@ function renderAisleBanner(vm) {
   banner.hidden = false;
 }
 
+function formatShortWeekday(isoDate) {
+  if (!isoDate) return "";
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return d.toLocaleDateString("en-GB", { weekday: "short" });
+}
+
 function priceBlockHtml(w) {
   if (w.price_was_eur) {
     const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
+    const pillClass = w.is_online_only_offer ? "bonus-pill bonus-pill-online" : "bonus-pill";
+    const pillText = w.is_online_only_offer ? `ONLINE −${pct}%` : `BONUS −${pct}%`;
     return `
       <div class="price-line">
         <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
         <span class="price-main">€${w.price_eur.toFixed(2)}</span>
       </div>
-      <div class="price-sub"><span class="bonus-pill">BONUS −${pct}%</span></div>
+      <div class="price-sub"><span class="${pillClass}">${pillText}</span></div>
     `;
   }
   if (w.card_price_eur) {
     return `
       <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
       <div class="price-sub">€${w.card_price_eur.toFixed(2)} Gall card</div>
+    `;
+  }
+  if (w.upcoming_bonus) {
+    const day = formatShortWeekday(w.upcoming_bonus.start_date);
+    return `
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-sub">€${w.upcoming_bonus.price_eur.toFixed(2)} from ${day}</div>
+    `;
+  }
+  if (w.multibuy_desc) {
+    return `
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-sub">${w.multibuy_desc}</div>
     `;
   }
   return `<div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>`;
@@ -319,11 +342,19 @@ function renderTableAndMobile(vm) {
     const mr = document.createElement("article");
     mr.className = `m-row${hlClass}`;
     mr.dataset.sku = String(w.sku);
-    const mobilePrice = w.price_was_eur
-      ? `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="bonus-pill">BONUS −${Math.round((1 - w.price_eur / w.price_was_eur) * 100)}%</span>`
-      : w.card_price_eur
-        ? `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.card_price_eur.toFixed(2)} Gall card</span>`
-        : `<span class="price-main">€${w.price_eur.toFixed(2)}</span>`;
+    let mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span>`;
+    if (w.price_was_eur) {
+      const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
+      const pillClass = w.is_online_only_offer ? "bonus-pill bonus-pill-online" : "bonus-pill";
+      const pillText = w.is_online_only_offer ? `ONLINE −${pct}%` : `BONUS −${pct}%`;
+      mobilePrice = `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="${pillClass}">${pillText}</span>`;
+    } else if (w.card_price_eur) {
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.card_price_eur.toFixed(2)} Gall card</span>`;
+    } else if (w.upcoming_bonus) {
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)}</span>`;
+    } else if (w.multibuy_desc) {
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">${w.multibuy_desc}</span>`;
+    }
     mr.innerHTML = `
       <img class="bottle-img" src="${w.image_url || ""}" alt="${w.title}" loading="lazy" />
       <div>
@@ -367,10 +398,10 @@ function handleWindowLive(nextMin, nextMax) {
 }
 
 function handleSelectSku(sku) {
-  const bottle = allWines.find((w) => w.sku === sku);
+  const bottle = lastVm?.universe.find((w) => w.sku === sku) || allWines.find((w) => w.sku === sku);
   if (!bottle) return;
   state.selectedSku = sku;
-  openDrawer(bottle);
+  openDrawer(resolveActivePricing(bottle));
   chart?.updateVisuals(state);
 }
 
@@ -394,10 +425,16 @@ function openDrawer(w) {
       : "Outside standard 75 cl band";
 
   const priceNote = w.price_was_eur
-    ? `€${w.price_eur.toFixed(2)} (was €${w.price_was_eur.toFixed(2)}, Bonus)`
+    ? w.is_online_only_offer
+      ? `€${w.price_eur.toFixed(2)} (was €${w.price_was_eur.toFixed(2)}, online only)`
+      : `€${w.price_eur.toFixed(2)} (was €${w.price_was_eur.toFixed(2)}, Bonus)`
     : w.card_price_eur
       ? `€${w.price_eur.toFixed(2)} (€${w.card_price_eur.toFixed(2)} with Gall & Gall card)`
-      : `€${w.price_eur.toFixed(2)}`;
+      : w.upcoming_bonus
+        ? `€${w.price_eur.toFixed(2)} (€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)})`
+        : w.multibuy_desc
+          ? `€${w.price_eur.toFixed(2)} (${w.multibuy_desc})`
+          : `€${w.price_eur.toFixed(2)}`;
 
   const cleanSize = w.size ? String(w.size).replace(/(\d),(\d)/g, "$1.$2").replace(/\bl\b/, "L") : "0.75 L";
 
@@ -578,7 +615,8 @@ function wireEvents() {
       return;
     }
     resultsBox.innerHTML = "";
-    for (const w of hits) {
+    for (const rawW of hits) {
+      const w = resolveActivePricing(rawW);
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "search-item";

@@ -174,6 +174,79 @@ export function getWineTypeMeta(id) {
   return WINE_TYPES.find((t) => t.id === id) || WINE_TYPES[0];
 }
 
+export function getAmsterdamToday() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Amsterdam",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+/**
+ * Re-evaluate bonus start/end dates dynamically in Europe/Amsterdam time so
+ * weekend "vanaf maandag" previews never pollute today's shelf prices, and
+ * Monday bonuses activate automatically at midnight.
+ */
+export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
+  const regular = w.regular_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_was_eur : w.price_eur);
+  const promo = w.promo_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_eur : w.card_price_eur ?? null);
+  const start = w.bonus_start_date || null;
+  const end = w.bonus_end_date || null;
+  const elig = (w.promo_eligibility || "").toUpperCase();
+  const minQty = w.min_qualifying_qty || 1;
+  const isCardOnly = elig === "GALL_CARD" || elig === "CARD_ONLY" || (w.card_price_eur != null && !w.is_offer);
+  const isOnlineOnly = elig === "ONLINE_ONLY" || Boolean(w.is_online_only_offer);
+
+  const isFuture = Boolean(start && start > todayNl);
+  const isExpired = Boolean(end && end < todayNl);
+  const isActive = !isFuture && !isExpired;
+  const hasDrop = promo != null && regular != null && promo < regular - 0.001;
+
+  let price_eur = regular;
+  let price_was_eur = null;
+  let card_price_eur = null;
+  let is_offer = false;
+  let is_online_only_offer = false;
+  let upcoming_bonus = null;
+  let multibuy_desc = null;
+
+  if (isFuture) {
+    if (hasDrop && !isCardOnly && minQty <= 1) {
+      upcoming_bonus = {
+        price_eur: promo,
+        start_date: start,
+        end_date: end,
+        online_only: isOnlineOnly,
+        discount_desc: w.discount_desc || null,
+      };
+    }
+  } else if (isActive) {
+    if (isCardOnly) {
+      if (hasDrop) card_price_eur = promo;
+    } else if (minQty > 1) {
+      multibuy_desc = w.multibuy_desc || w.discount_desc || null;
+    } else if (hasDrop) {
+      price_eur = promo;
+      price_was_eur = regular;
+      is_offer = true;
+      is_online_only_offer = isOnlineOnly;
+    }
+  }
+
+  return {
+    ...w,
+    price_eur,
+    regular_price_eur: regular,
+    price_was_eur,
+    card_price_eur,
+    is_offer,
+    is_online_only_offer,
+    upcoming_bonus,
+    multibuy_desc,
+  };
+}
+
 /**
  * Compute the complete derived view model from raw wines + UI filter state.
  * - Universe filters (wineType, styleFilter, ahOnly) determine which wines exist
@@ -182,14 +255,17 @@ export function getWineTypeMeta(id) {
  *   without shifting the frontier.
  */
 export function computeViewModel(allWines, state) {
+  const todayNl = getAmsterdamToday();
+  const resolvedWines = allWines.map((w) => resolveActivePricing(w, todayNl));
+
   const countsByType = { red: 0, white: 0, rose: 0, sparkling: 0 };
-  for (const w of allWines) {
+  for (const w of resolvedWines) {
     if (!isChartEligible(w)) continue;
     if (state.ahOnly && w.store !== "ah") continue;
     if (countsByType[w.wine_type] !== undefined) countsByType[w.wine_type] += 1;
   }
 
-  const typePool = allWines.filter((w) => {
+  const typePool = resolvedWines.filter((w) => {
     if (!isChartEligible(w)) return false;
     if (w.wine_type !== state.wineType) return false;
     if (state.ahOnly && w.store !== "ah") return false;

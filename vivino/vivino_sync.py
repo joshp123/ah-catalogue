@@ -652,6 +652,12 @@ def load_ah_wines(ah_db_path: str) -> list[dict[str, Any]]:
     source_rel = "current_products" if "current_products" in tables else "products"
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({source_rel})").fetchall()}
     if "sku" in cols and "price_now_cents" in cols:
+        extra_cols = []
+        if "min_qualifying_qty" in cols:
+            extra_cols.append("min_qualifying_qty")
+        if "bonus_period_desc" in cols:
+            extra_cols.append("bonus_period_desc")
+        extra_sql = (", " + ", ".join(extra_cols)) if extra_cols else ""
         sql = f"""
             SELECT sku AS id, shop_type, title, brand, category,
                    price_now_cents / 100.0 AS price_now,
@@ -660,7 +666,7 @@ def load_ah_wines(ah_db_path: str) -> list[dict[str, Any]]:
                    promo_eligibility, private_label,
                    sales_unit_size, is_orderable, online_status,
                    primary_image_url, web_path,
-                   bonus_start_date, bonus_end_date
+                   bonus_start_date, bonus_end_date{extra_sql}
             FROM {source_rel}
             WHERE active = 1 AND {AH_WINE_CATEGORY_SQL}
             ORDER BY sku ASC
