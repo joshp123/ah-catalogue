@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Albert Wine | Best-Value Albert Heijn &amp; Gall &amp; Gall Wines on Vivino</title>
+  <title>Albert Wine | Best-Value Dutch Supermarket Wines on Vivino</title>
   <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/app.css" />
@@ -33,29 +33,22 @@
 
   <div class="page">
 
-    <!-- Zone 1: Style filters + store scope (recompute the value band) -->
+    <!-- Zone 1: Style filters + multi-select supermarket toggles -->
     <div class="style-bar">
       <div class="style-chips-wrap">
         <span class="style-label">Style:</span>
         <div class="style-chips" id="style-chips" role="group" aria-label="Wine taste style"></div>
       </div>
-      <label class="outer-toggle">
-        <input type="checkbox" id="ah-only" />
-        <span>Hide Gall &amp; Gall</span>
-      </label>
+      <div class="store-chips-wrap">
+        <span class="style-label">Stores:</span>
+        <div class="store-chips" id="store-chips" role="group" aria-label="Supermarkets"></div>
+      </div>
     </div>
 
     <!-- Zone 2: Primary object - Interactive log-price Value Band Chart -->
     <section class="chart-surface" aria-label="Price versus Vivino rating value band">
       <div class="chart-head">
-        <div class="chart-legend">
-          <span class="lg-item"><span class="lg-band"></span><span>Best-value band (top 0.15★)</span></span>
-          <span class="lg-item"><span class="lg-dot-solid"></span><span>In range (<span id="legend-selected-count">0</span>)</span></span>
-          <span class="lg-item"><span class="lg-dot-bonus"></span><span>Bonus</span></span>
-          <span class="lg-item"><span class="lg-dot-hollow"></span><span>Other prices</span></span>
-          <span class="lg-item"><span class="lg-dot-below"></span><span>Below band</span></span>
-          <span class="lg-item" id="legend-pinned" hidden><span class="lg-dot-pinned"></span><span>Searched bottle</span></span>
-        </div>
+        <div class="chart-legend" id="chart-legend"></div>
         <div class="chart-takeaway" id="chart-takeaway"></div>
       </div>
 
@@ -64,7 +57,7 @@
         <div class="chart-tooltip" id="chart-tooltip" hidden></div>
       </div>
 
-      <!-- Budget window controls attached beneath the chart X-axis -->
+      <!-- Budget window + bonus mode controls attached beneath the chart X-axis -->
       <div class="window-strip">
         <div class="window-left">
           <div class="preset-group" id="preset-group" role="group" aria-label="Price range presets"></div>
@@ -79,10 +72,13 @@
               <input type="number" id="max-price-input" min="3" max="75" step="1" aria-label="Maximum price in euros" />
             </label>
           </div>
-          <button type="button" class="bonus-toggle" id="offer-only" aria-pressed="false">
-            <span class="bonus-toggle-dot"></span>
-            <span>Bonus only</span>
-          </button>
+          <div class="bonus-group" id="bonus-group" role="group" aria-label="Bonus filter">
+            <button type="button" class="bonus-seg active" data-bonus="all" aria-pressed="true">All</button>
+            <button type="button" class="bonus-seg" data-bonus="this_week" aria-pressed="false">
+              <span class="bonus-seg-dot"></span><span>This week</span>
+            </button>
+            <button type="button" class="bonus-seg" data-bonus="next_week" aria-pressed="false">Next week</button>
+          </div>
         </div>
         <div class="window-count" id="window-count"></div>
       </div>
@@ -135,6 +131,19 @@
 
   </div>
 
+  <!-- Quiet floating AH basket dock (hidden when 0 bottles picked) -->
+  <div class="basket-dock" id="basket-dock" hidden role="region" aria-label="Albert Heijn basket selection">
+    <div class="basket-dock-info">
+      <strong id="basket-count-label">0 AH bottles</strong>
+      <span class="basket-sep">·</span>
+      <span id="basket-total-label">€0.00</span>
+    </div>
+    <div class="basket-dock-actions">
+      <button type="button" class="basket-clear-btn" id="basket-clear-btn">Clear</button>
+      <a class="basket-go-btn" id="basket-go-link" href="#" target="_blank" rel="noopener noreferrer">Add to AH basket ↗</a>
+    </div>
+  </div>
+
   <!-- Shared floating hover/tap tooltip for style descriptions -->
   <div class="style-popover" id="style-popover" role="tooltip" hidden></div>
 
@@ -156,7 +165,7 @@
       <div class="taste-meters" id="drawer-meters" hidden></div>
 
       <div class="drawer-actions">
-        <a class="btn-primary" id="drawer-ah-link" href="#" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
+        <a class="btn-primary" id="drawer-buy-link" href="#" target="_blank" rel="noopener noreferrer">Open store ↗</a>
         <a class="btn-secondary" id="drawer-vivino-link" href="#" target="_blank" rel="noopener noreferrer">View on Vivino ↗</a>
       </div>
     </div>

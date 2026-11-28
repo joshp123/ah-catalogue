@@ -1,11 +1,18 @@
 /**
- * Interactive log-price SVG band chart with smooth in-place dragging & plot brushing
- * (zero DOM teardown during drag so pointer capture never drops), diagonal-hatched
- * 0.15★ value band, per-wine-type colour accents, AH Bonus orange deal dots, and
- * two-way hover/click sync with the wine table.
+ * Interactive log-price SVG band chart with smooth in-place dragging & plot brushing,
+ * diagonal-hatched 0.15★ value band, store-coloured dots when comparing multiple
+ * supermarkets, bonus rings/highlights, and two-way hover/click sync with the table.
  */
 
-import { BAND_EPS, LOG_MAX_PRICE, LOG_MIN_PRICE, formatReviewsShort, getWineTypeMeta } from "./core.js";
+import {
+  BAND_EPS,
+  LOG_MAX_PRICE,
+  LOG_MIN_PRICE,
+  formatReviewsShort,
+  formatStoreShort,
+  getStoreMeta,
+  getWineTypeMeta,
+} from "./core.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FONT_SANS = '"Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
@@ -79,41 +86,52 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     handleMax.label.textContent = showMaxLbl ? formatHandleLabel(maxClamped) : "";
     handleMax.label.setAttribute("x", wx2.toFixed(1));
 
-    // Suppress static axis ticks that collide with visible handle price labels
     for (const tk of tickNodes) {
       const nearMin = showMinLbl && Math.abs(tk.x - wx1) < 22;
       const nearMax = showMaxLbl && Math.abs(tk.x - wx2) < 22;
       tk.textNode.setAttribute("opacity", nearMin || nearMax ? "0" : "1");
     }
 
-    // Update dot styling in-place (zero DOM recreation!)
+    const bonusMode = state.bonusMode || "all";
+    const multiStore = state.stores && state.stores.size > 1;
+
     for (const entry of dotEntries) {
       const { circle, w } = entry;
       const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && w.price_eur <= state.maxPrice + 1e-9;
-      const matchesOffer = !state.offerOnly || w.is_offer;
-      const inSelection = w.inBand && inPriceWindow && matchesOffer;
-      const isSelected = state.selectedSku === w.sku || state.pinnedSku === w.sku;
-      const isHovered = state.hoveredSku === w.sku;
-      const isBonus = Boolean(w.price_was_eur);
+      const matchesBonus =
+        bonusMode === "all"
+          ? true
+          : bonusMode === "this_week"
+            ? w.has_this_week_deal
+            : w.is_next_week_preview;
+      const inSelection = bonusMode === "next_week"
+        ? matchesBonus && inPriceWindow
+        : w.inBand && inPriceWindow && matchesBonus;
 
-      let r = isMobile ? 2.9 : 3.2;
+      const skuStr = String(w.sku);
+      const isSelected = String(state.selectedSku) === skuStr || String(state.pinnedSku) === skuStr;
+      const isHovered = String(state.hoveredSku) === skuStr;
+      const isBonus = Boolean(w.price_was_eur || w.is_next_week_preview || w.is_multibuy);
+      const storeColor = multiStore ? getStoreMeta(w.store).color : wineColor;
+
+      let r = isMobile ? 2.8 : 3.1;
       let fill = BELOW_COLOR;
       let stroke = CARD_BG;
       let strokeW = 0.7;
-      let opacity = 0.85;
+      let opacity = 0.82;
 
       if (inSelection) {
-        r = isBonus ? (isMobile ? 4.8 : 5.6) : isMobile ? 4.4 : 5.0;
-        fill = isBonus ? BONUS_COLOR : wineColor;
-        stroke = CARD_BG;
-        strokeW = 1.5;
+        r = isBonus ? (isMobile ? 4.8 : 5.5) : isMobile ? 4.4 : 5.0;
+        fill = !multiStore && isBonus ? BONUS_COLOR : storeColor;
+        stroke = multiStore && isBonus ? BONUS_COLOR : CARD_BG;
+        strokeW = multiStore && isBonus ? 2.0 : 1.5;
         opacity = 1;
       } else if (w.inBand) {
-        r = isMobile ? 3.7 : 4.2;
+        r = isMobile ? 3.6 : 4.1;
         fill = CARD_BG;
-        stroke = wineColor;
-        strokeW = 1.6;
-        opacity = 0.92;
+        stroke = storeColor;
+        strokeW = 1.5;
+        opacity = 0.9;
       }
 
       if (isHovered || isSelected) {
@@ -132,9 +150,8 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       entry.inSelection = inSelection;
     }
 
-    // Keep pinned target ring synced
     if (ctx.pinRing) {
-      const target = state.pinnedSku ? ctx.dotMap.get(state.pinnedSku) : null;
+      const target = state.pinnedSku ? ctx.dotMap.get(String(state.pinnedSku)) : null;
       if (target) {
         ctx.pinRing.setAttribute("cx", target.cx.toFixed(1));
         ctx.pinRing.setAttribute("cy", target.cy.toFixed(1));
@@ -178,7 +195,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     svg.setAttribute("height", String(H));
     svg.innerHTML = "";
 
-    // Diagonal hatch pattern for best-value band (no washed-out pastel fill)
     const defs = el("defs");
     const pat = el("pattern", {
       id: "bandHatch",
@@ -201,7 +217,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     defs.appendChild(pat);
     svg.appendChild(defs);
 
-    // 1. Selected price window backdrop
     const winRect = el("rect", {
       x: pad.left,
       y: pad.top,
@@ -237,7 +252,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     svg.appendChild(wxMinEl);
     svg.appendChild(wxMaxEl);
 
-    // 2. Horizontal gridlines + uniform Y-axis ticks
     const yTicks = [3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4];
     for (const r of yTicks) {
       const y = yOf(r);
@@ -285,7 +299,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       )
     );
 
-    // 3. Log price X-axis ticks
     const allTicks = [3, 5, 8, 10, 15, 25, 40, 65].filter((p) => p <= maxP * 0.98);
     const xTicks = isMobile ? allTicks.filter((p) => [3, 5, 10, 15, 25, 40, 65].includes(p)) : allTicks;
     svg.appendChild(
@@ -329,7 +342,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       tickNodes.push({ p, x, textNode });
     }
 
-    // 4. Hatched 0.15★ Best-Value Band + solid frontier line
     if (vm.frontier.length) {
       const ptsTop = [];
       const ptsBot = [];
@@ -369,7 +381,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       );
     }
 
-    // Interactive plot brush surface underneath dots (drag across chart to pick any price range)
     const brushArea = el("rect", {
       x: pad.left,
       y: pad.top,
@@ -406,7 +417,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     });
     svg.appendChild(brushArea);
 
-    // 5. Dots: exact rating Y-coordinate, horizontal spread for exact collisions
     const dotX = (w) => {
       const base = xOf(w.price_eur);
       if (w.stackIndex === 0) return base;
@@ -418,20 +428,28 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
 
     const showTooltip = (entry) => {
       const { w, cx, cy, inSelection } = entry;
-      const status = inSelection
-        ? w.price_was_eur
-          ? `Bonus deal in value band (was €${w.price_was_eur.toFixed(2)})`
-          : "In value band"
+      const otherTxt =
+        w.otherStores && w.otherStores.length
+          ? ` · Also ${w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")}`
+          : "";
+      let status = inSelection
+        ? w.is_next_week_preview
+          ? `Next week's bonus (was €${w.price_was_eur.toFixed(2)})`
+          : w.price_was_eur
+            ? `Bonus deal (was €${w.price_was_eur.toFixed(2)})`
+            : w.multibuy_desc
+              ? `Multi-buy: ${w.multibuy_desc}`
+              : "In best-value band"
         : w.inBand
-          ? "In value band (outside range)"
+          ? "In best-value band (outside range)"
           : `${w.gap.toFixed(1)}★ below best at this price (${w.frontierRating.toFixed(1)}★)`;
       tooltip.innerHTML = `
         <div class="tt-title">${w.title}</div>
-        <div class="tt-meta">€${w.price_eur.toFixed(2)} · ${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)}) · ${w.styleInfo.label}</div>
+        <div class="tt-meta">${formatStoreShort(w)} · €${w.price_eur.toFixed(2)} · ${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)})${otherTxt}</div>
         <div class="tt-meta">${status}</div>
       `;
       tooltip.hidden = false;
-      const left = Math.min(W - 245, Math.max(8, cx + 12));
+      const left = Math.min(W - 255, Math.max(8, cx + 12));
       const top = cy < 80 ? cy + 14 : Math.max(4, cy - 72);
       tooltip.style.left = `${left}px`;
       tooltip.style.top = `${top}px`;
@@ -439,7 +457,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
 
     const dotEntries = [];
     const dotMap = new Map();
-    // Draw below-band first so in-band dots always sit cleanly on top
     const ordered = [
       ...vm.universe.filter((w) => !w.inBand),
       ...vm.universe.filter((w) => w.inBand),
@@ -451,9 +468,9 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       const circle = el("circle", {
         cx: cx.toFixed(1),
         cy: cy.toFixed(1),
-        r: 3.2,
+        r: 3.1,
         class: "chart-dot",
-        "data-sku": w.sku,
+        "data-sku": String(w.sku),
       });
       const entry = { circle, cx, cy, w, inSelection: false };
       circle.addEventListener("pointerenter", () => {
@@ -470,10 +487,9 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       });
       svg.appendChild(circle);
       dotEntries.push(entry);
-      dotMap.set(w.sku, entry);
+      dotMap.set(String(w.sku), entry);
     }
 
-    // Dashed target ring for aisle-searched bottle
     const pinRing = el("circle", {
       cx: 0,
       cy: 0,
@@ -487,7 +503,6 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     });
     svg.appendChild(pinRing);
 
-    // 6. Smooth X-axis range bar + draggable handles (never destroyed mid-drag!)
     const axisY = H - pad.bottom;
     const rangeBar = el("line", {
       x1: pad.left,

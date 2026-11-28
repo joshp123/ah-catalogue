@@ -1,14 +1,26 @@
 /**
- * Pure domain core for Albert Wine.
- * Zero DOM dependencies: computes the active wine universe, plain-English style
- * buckets, the 0.15★ best-value band, price-window membership, overplot stacking,
- * sorting, and aisle comparisons from one single source of truth.
+ * Pure domain core for Albert Wine (multi-supermarket).
+ * Zero DOM dependencies: computes the active wine universe across AH, Gall & Gall,
+ * Jumbo, Picnic, and Dirk; deduplicates exact cross-store bottle matches by
+ * vivino_wine_id at the cheapest selected store; handles this-week vs next-week
+ * bonus pricing and multi-buy highlights; computes the 0.15★ best-value band.
  */
 
 export const BAND_EPS = 0.15;
 export const MIN_REVIEWS = 100;
 export const LOG_MIN_PRICE = 2.5;
 export const LOG_MAX_PRICE = 75;
+
+export const STORES = [
+  { id: "ah", shortLabel: "AH", label: "Albert Heijn", color: "#0088d6", buyLabel: "AH ↗", priority: 1 },
+  { id: "gall", shortLabel: "Gall", label: "Gall & Gall", color: "#8a0e28", buyLabel: "AH ↗", priority: 2 },
+  { id: "jumbo", shortLabel: "Jumbo", label: "Jumbo", color: "#c98800", buyLabel: "Jumbo ↗", priority: 3 },
+  { id: "picnic", shortLabel: "Picnic", label: "Picnic", color: "#15803d", buyLabel: "Picnic app ↗", priority: 4 },
+  { id: "dirk", shortLabel: "Dirk", label: "Dirk", color: "#d1232a", buyLabel: "Dirk ↗", priority: 5 },
+];
+
+export const STORE_MAP = Object.fromEntries(STORES.map((s) => [s.id, s]));
+export const ALL_STORE_IDS = STORES.map((s) => s.id);
 
 export const WINE_TYPES = [
   { id: "red", label: "Red", color: "#8a0e28", dotColor: "#c92444" },
@@ -120,7 +132,7 @@ export const STYLE_FILTERS = {
 };
 
 export function isCocktail(w) {
-  return /\bbellini\b/i.test(w.title || "");
+  return /\b(bellini|hugo|spritz|sangria|glühwein|gluhwein)\b/i.test(w.title || "");
 }
 
 export function isChartEligible(w) {
@@ -152,8 +164,16 @@ export function formatOrigin(w) {
   return grape || "";
 }
 
+export function getStoreMeta(storeId) {
+  return STORE_MAP[storeId] || STORE_MAP.ah;
+}
+
 export function formatStore(w) {
-  return w.store === "gall" ? "Gall & Gall" : "Albert Heijn";
+  return getStoreMeta(w.store).label;
+}
+
+export function formatStoreShort(w) {
+  return getStoreMeta(w.store).shortLabel;
 }
 
 export function formatReviews(n) {
@@ -184,11 +204,11 @@ export function getAmsterdamToday() {
 }
 
 /**
- * Re-evaluate bonus start/end dates dynamically in Europe/Amsterdam time so
- * weekend "vanaf maandag" previews never pollute today's shelf prices, and
- * Monday bonuses activate automatically at midnight.
+ * Re-evaluate bonus start/end dates dynamically in Europe/Amsterdam time.
+ * In `bonusMode === "next_week"`, bottles with an upcoming promo are evaluated at
+ * their upcoming promo price so users can preview next week's value band directly.
  */
-export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
+export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode = "all") {
   const regular = w.regular_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_was_eur : w.price_eur);
   const promo = w.promo_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_eur : w.card_price_eur ?? null);
   const start = w.bonus_start_date || null;
@@ -208,8 +228,10 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
   let card_price_eur = null;
   let is_offer = false;
   let is_online_only_offer = false;
-  let upcoming_bonus = null;
+  let upcoming_bonus = w.upcoming_bonus || null;
+  let is_next_week_preview = false;
   let multibuy_desc = null;
+  let multibuy_effective_unit_eur = null;
 
   if (isFuture) {
     if (hasDrop && !isCardOnly && minQty <= 1) {
@@ -224,8 +246,9 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
   } else if (isActive) {
     if (isCardOnly) {
       if (hasDrop) card_price_eur = promo;
-    } else if (minQty > 1) {
+    } else if (minQty > 1 || w.is_multibuy || w.multibuy_desc) {
       multibuy_desc = w.multibuy_desc || w.discount_desc || null;
+      multibuy_effective_unit_eur = w.multibuy_effective_unit_eur ?? null;
     } else if (hasDrop) {
       price_eur = promo;
       price_was_eur = regular;
@@ -233,6 +256,29 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
       is_online_only_offer = isOnlineOnly;
     }
   }
+
+  // Filter out stale upcoming_bonus whose start_date has already arrived
+  if (upcoming_bonus && upcoming_bonus.start_date && upcoming_bonus.start_date <= todayNl) {
+    // If today reached its start date and no active promo took over, promote it automatically
+    if (!is_offer && upcoming_bonus.price_eur < regular - 0.001) {
+      price_eur = upcoming_bonus.price_eur;
+      price_was_eur = regular;
+      is_offer = true;
+      is_online_only_offer = Boolean(upcoming_bonus.online_only);
+    }
+    upcoming_bonus = null;
+  }
+
+  // Next week preview mode: plot upcoming bonus bottles at their upcoming price
+  if (bonusMode === "next_week" && upcoming_bonus && upcoming_bonus.price_eur < regular - 0.001) {
+    price_eur = upcoming_bonus.price_eur;
+    price_was_eur = regular;
+    is_next_week_preview = true;
+    is_online_only_offer = Boolean(upcoming_bonus.online_only);
+  }
+
+  const is_multibuy = Boolean(multibuy_desc);
+  const has_this_week_deal = is_offer || is_multibuy;
 
   return {
     ...w,
@@ -242,35 +288,106 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday()) {
     card_price_eur,
     is_offer,
     is_online_only_offer,
-    upcoming_bonus,
+    is_multibuy,
     multibuy_desc,
+    multibuy_effective_unit_eur,
+    upcoming_bonus,
+    is_next_week_preview,
+    has_this_week_deal,
+    buy_url: w.product_url || w.ah_url || null,
   };
 }
 
 /**
+ * Collapse duplicate bottles across selected stores by vivino_wine_id, keeping
+ * the cheapest store listing as the primary point and attaching `otherStores`
+ * so overlapping bottles never duplicate chart dots or table rows.
+ */
+function deduplicateByVivino(rows) {
+  const byWid = new Map();
+  const passthrough = [];
+
+  for (const w of rows) {
+    if (!w.vivino_wine_id) {
+      passthrough.push({ ...w, otherStores: [] });
+      continue;
+    }
+    const key = `${w.wine_type}:${w.vivino_wine_id}`;
+    if (!byWid.has(key)) byWid.set(key, []);
+    byWid.get(key).push(w);
+  }
+
+  const out = [...passthrough];
+  for (const group of byWid.values()) {
+    if (group.length === 1) {
+      out.push({ ...group[0], otherStores: [] });
+      continue;
+    }
+    // Keep best listing per distinct store first (avoid same-store duplicate SKUs)
+    const perStore = new Map();
+    for (const item of group) {
+      const prev = perStore.get(item.store);
+      if (
+        !prev ||
+        item.price_eur < prev.price_eur - 0.001 ||
+        (Math.abs(item.price_eur - prev.price_eur) <= 0.001 && item.is_offer && !prev.is_offer)
+      ) {
+        perStore.set(item.store, item);
+      }
+    }
+    const sorted = [...perStore.values()].sort(
+      (a, b) =>
+        a.price_eur - b.price_eur ||
+        (a.is_online_only_offer ? 1 : 0) - (b.is_online_only_offer ? 1 : 0) ||
+        getStoreMeta(a.store).priority - getStoreMeta(b.store).priority
+    );
+    const winner = sorted[0];
+    const others = sorted.slice(1).map((o) => ({
+      sku: o.sku,
+      ah_sku: o.ah_sku,
+      store: o.store,
+      price_eur: o.price_eur,
+      is_offer: o.is_offer,
+      is_multibuy: o.is_multibuy,
+      multibuy_desc: o.multibuy_desc,
+      buy_url: o.buy_url,
+      app_only: o.app_only,
+    }));
+    out.push({ ...winner, otherStores: others });
+  }
+  return out;
+}
+
+/**
  * Compute the complete derived view model from raw wines + UI filter state.
- * - Universe filters (wineType, styleFilter, ahOnly) determine which wines exist
- *   and recompute the upper Pareto envelope F(p) and 0.15★ value band.
- * - Window filters (minPrice, maxPrice, offerOnly) select WITHIN the band
- *   without shifting the frontier.
  */
 export function computeViewModel(allWines, state) {
   const todayNl = getAmsterdamToday();
-  const resolvedWines = allWines.map((w) => resolveActivePricing(w, todayNl));
+  const bonusMode = state.bonusMode || "all";
+  const selectedStores = state.stores instanceof Set && state.stores.size > 0
+    ? state.stores
+    : new Set(ALL_STORE_IDS);
+
+  const resolvedAll = allWines.map((w) => resolveActivePricing(w, todayNl, bonusMode));
+
+  // Count eligible wines per store (in active wineType) for the store toggle pills
+  const storeCounts = Object.fromEntries(ALL_STORE_IDS.map((id) => [id, 0]));
+  for (const w of resolvedAll) {
+    if (!isChartEligible(w)) continue;
+    if (w.wine_type !== state.wineType) continue;
+    if (storeCounts[w.store] !== undefined) storeCounts[w.store] += 1;
+  }
+
+  // Filter to selected stores and deduplicate overlaps per wineType
+  const storeScoped = resolvedAll.filter((w) => isChartEligible(w) && selectedStores.has(w.store));
+  const dedupedAllTypes = deduplicateByVivino(storeScoped);
 
   const countsByType = { red: 0, white: 0, rose: 0, sparkling: 0 };
-  for (const w of resolvedWines) {
-    if (!isChartEligible(w)) continue;
-    if (state.ahOnly && w.store !== "ah") continue;
+  for (const w of dedupedAllTypes) {
     if (countsByType[w.wine_type] !== undefined) countsByType[w.wine_type] += 1;
   }
 
-  const typePool = resolvedWines.filter((w) => {
-    if (!isChartEligible(w)) return false;
-    if (w.wine_type !== state.wineType) return false;
-    if (state.ahOnly && w.store !== "ah") return false;
-    return true;
-  });
+  const typePool = dedupedAllTypes.filter((w) => w.wine_type === state.wineType);
 
   const styleDefs = STYLE_FILTERS[state.wineType] || STYLE_FILTERS.red;
   const styleCounts = {};
@@ -303,14 +420,28 @@ export function computeViewModel(allWines, state) {
     return best;
   };
 
+  const bonusCounts = { this_week: 0, next_week: 0 };
+
   const stackSeen = new Map();
   const points = universe.map((w) => {
     const top = frontierAt(w.price_eur);
     const gap = +(top - w.rating).toFixed(2);
     const inBand = gap <= BAND_EPS + 1e-9;
     const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && w.price_eur <= state.maxPrice + 1e-9;
-    const matchesOffer = !state.offerOnly || w.is_offer;
-    const inSelection = inBand && inPriceWindow && matchesOffer;
+
+    if (w.has_this_week_deal && inBand && inPriceWindow) bonusCounts.this_week += 1;
+    if (w.upcoming_bonus) bonusCounts.next_week += 1;
+
+    const matchesBonus =
+      bonusMode === "all"
+        ? true
+        : bonusMode === "this_week"
+          ? w.has_this_week_deal
+          : w.is_next_week_preview;
+
+    // In next_week mode, show all upcoming deals in price window (even if slightly below frontier)
+    // when none sit inside the 0.15★ band, or keep band consistency:
+    const inSelection = (bonusMode === "next_week" ? matchesBonus && inPriceWindow : inBand && inPriceWindow && matchesBonus);
 
     const bucketKey = `${Math.round(w.price_eur * 4)}_${w.rating.toFixed(1)}`;
     const stackIndex = stackSeen.get(bucketKey) || 0;
@@ -322,6 +453,7 @@ export function computeViewModel(allWines, state) {
       gap,
       inBand,
       inPriceWindow,
+      matchesBonus,
       inSelection,
       stackIndex,
       styleInfo: getBottleStyle(w),
@@ -340,12 +472,35 @@ export function computeViewModel(allWines, state) {
 
   const bandPoints = points.filter((p) => p.inBand);
 
+  // Per-store best bottle & count in current selection (answers "which supermarket wins for the money")
+  const storeSelectionCounts = Object.fromEntries(ALL_STORE_IDS.map((id) => [id, 0]));
+  const storeBestInWindow = new Map();
+  for (const p of points) {
+    if (p.inSelection) {
+      storeSelectionCounts[p.store] = (storeSelectionCounts[p.store] || 0) + 1;
+    }
+    if (p.inPriceWindow && p.inBand) {
+      const prev = storeBestInWindow.get(p.store);
+      if (
+        !prev ||
+        p.rating > prev.rating ||
+        (p.rating === prev.rating && p.price_eur < prev.price_eur)
+      ) {
+        storeBestInWindow.set(p.store, p);
+      }
+    }
+  }
+
   const maxUniversePrice = universe.length
     ? Math.max(40, Math.min(LOG_MAX_PRICE, Math.ceil(universe[universe.length - 1].price_eur * 1.08)))
     : 50;
 
   return {
     countsByType,
+    storeCounts,
+    storeSelectionCounts,
+    storeBestInWindow,
+    bonusCounts,
     styleDefs,
     styleCounts,
     activeStyleDef,
@@ -358,18 +513,15 @@ export function computeViewModel(allWines, state) {
   };
 }
 
-/**
- * Find the best cheaper-or-equal in-band bottle that dominates a below-band bottle.
- */
 export function findBetterAlternative(bottle, vm) {
   if (!bottle || !vm.bandPoints.length) return null;
   const cheaperBetter = vm.bandPoints
-    .filter((b) => b.sku !== bottle.sku && b.price_eur <= bottle.price_eur + 0.01 && b.rating > bottle.rating)
+    .filter((b) => String(b.sku) !== String(bottle.sku) && b.price_eur <= bottle.price_eur + 0.01 && b.rating > bottle.rating)
     .sort((a, b) => b.rating - a.rating || a.price_eur - b.price_eur);
   if (cheaperBetter.length) return cheaperBetter[0];
 
   const cheaperSame = vm.bandPoints
-    .filter((b) => b.sku !== bottle.sku && b.price_eur < bottle.price_eur && b.rating >= bottle.rating)
+    .filter((b) => String(b.sku) !== String(bottle.sku) && b.price_eur < bottle.price_eur && b.rating >= bottle.rating)
     .sort((a, b) => a.price_eur - b.price_eur || b.rating - a.rating);
   return cheaperSame[0] || null;
 }
@@ -380,12 +532,12 @@ export function searchAllWines(allWines, query) {
   const terms = q.split(/\s+/).filter(Boolean);
   const scored = [];
   for (const w of allWines) {
-    const hay = `${w.title} ${w.vivino_name || ""} ${w.winery || ""} ${w.region || ""} ${w.country || ""} ${(w.grapes || []).join(" ")}`.toLowerCase();
+    const hay = `${w.title} ${w.vivino_name || ""} ${w.winery || ""} ${w.region || ""} ${w.country || ""} ${w.store || ""} ${(w.grapes || []).join(" ")}`.toLowerCase();
     if (!terms.every((t) => hay.includes(t))) continue;
     const titleHit = (w.title || "").toLowerCase().includes(q) ? 2 : 0;
     const matchedBonus = w.match_status === "matched" ? 1 : 0;
     scored.push({ w, score: titleHit + matchedBonus, votes: w.ratings_count || 0 });
   }
   scored.sort((a, b) => b.score - a.score || b.votes - a.votes || a.w.price_eur - b.w.price_eur);
-  return scored.slice(0, 10).map((s) => s.w);
+  return scored.slice(0, 12).map((s) => s.w);
 }

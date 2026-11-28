@@ -237,10 +237,63 @@ def atomic_write_json(path: Path, payload: Any) -> None:
     os.replace(tmp, path)
 
 
+ISO_COUNTRIES = {
+    "AR": "Argentina", "AT": "Austria", "AU": "Australia", "BE": "Belgium",
+    "BG": "Bulgaria", "BR": "Brazil", "CA": "Canada", "CH": "Switzerland",
+    "CL": "Chile", "DE": "Germany", "ES": "Spain", "FR": "France",
+    "GB": "United Kingdom", "GE": "Georgia", "GR": "Greece", "HR": "Croatia",
+    "HU": "Hungary", "IL": "Israel", "IT": "Italy", "LB": "Lebanon",
+    "LU": "Luxembourg", "MD": "Moldova", "MX": "Mexico", "NL": "Netherlands",
+    "NZ": "New Zealand", "PT": "Portugal", "RO": "Romania", "SI": "Slovenia",
+    "US": "United States", "UY": "Uruguay", "ZA": "South Africa",
+}
+
+
+def clean_display_title(title: str, store: str) -> str:
+    t = title.strip()
+    if store == "jumbo":
+        # Jumbo titles often read "Mount Fishtail - Sauvignon Blanc - 750 ML"
+        t = re.sub(r"\s*[-–—]?\s*\b750\s*m?l\b\s*$", "", t, flags=re.I)
+        t = re.sub(r"\s*[-–—]?\s*\b75\s*cl\b\s*$", "", t, flags=re.I)
+        t = re.sub(r"\s+[-–—]\s+", " ", t)
+        t = re.sub(r"\s+", " ", t).strip(" -–—")
+    return t
+
+
+def normalize_country(country: str | None) -> str | None:
+    if not country:
+        return None
+    c = country.strip()
+    return ISO_COUNTRIES.get(c.upper(), c)
+
+
+def compute_multibuy_unit_price(desc: str | None, regular_price: float, min_qty: int) -> float | None:
+    if not desc or min_qty < 2 or regular_price <= 0:
+        return None
+    s = desc.lower()
+    m = re.search(r"(\d+)\s*voor\s*€?\s*(\d+(?:[.,]\d+)?)", s)
+    if m:
+        q, tot = int(m.group(1)), float(m.group(2).replace(",", "."))
+        if q >= 2 and tot > 0:
+            return round(tot / q, 2)
+    m = re.search(r"2e\s*=?\s*(\d+)%\s*korting", s)
+    if m:
+        return round(regular_price * (2 - int(m.group(1)) / 100.0) / 2.0, 2)
+    if "2e halve prijs" in s:
+        return round(regular_price * 0.75, 2)
+    m = re.search(r"(\d+)\s*\+\s*(\d+)\s*gratis", s)
+    if m:
+        b, f = int(m.group(1)), int(m.group(2))
+        if b + f >= 2:
+            return round(regular_price * b / (b + f), 2)
+    return None
+
+
 def main() -> None:
-    p = argparse.ArgumentParser(description="Export joined Albert Wine static JSON")
+    p = argparse.ArgumentParser(description="Export joined multi-store Albert Wine static JSON")
     p.add_argument("--ah-db", default=DEFAULT_AH_DB, help="Path to ah.sqlite")
     p.add_argument("--vivino-db", default=DEFAULT_VIVINO_DB, help="Path to vivino.sqlite")
+    p.add_argument("--extra-matched", action="append", default=[], help="Optional matched JSON files from match_stores.py")
     p.add_argument("--out-dir", required=True, help="Output directory for wines.json and summary.json")
     args = p.parse_args()
 
@@ -334,8 +387,16 @@ def main() -> None:
             except Exception:
                 grapes = []
 
+        multibuy_unit = (
+            compute_multibuy_unit_price(multibuy_desc, regular_price, min_qty)
+            if multibuy_desc
+            else None
+        )
+        ah_url = f"https://www.ah.nl{a['web_path']}" if a.get("web_path") else None
+
         rec = {
             "sku": sku,
+            "ah_sku": sku,
             "title": a["title"],
             "brand": a.get("brand"),
             "store": "gall" if a.get("shop_type") == "GA" else "ah",
@@ -353,15 +414,19 @@ def main() -> None:
             "is_offer": is_public_offer,
             "is_online_only_offer": is_online_only_offer,
             "promo_eligibility": promo_elig or None,
+            "is_multibuy": bool(multibuy_desc),
             "min_qualifying_qty": min_qty,
             "multibuy_desc": multibuy_desc,
+            "multibuy_effective_unit_eur": multibuy_unit,
             "upcoming_bonus": upcoming_bonus,
             "discount_desc": None if is_card_only else discount_desc,
             "bonus_start_date": bonus_start,
             "bonus_end_date": bonus_end,
             "bonus_period_desc": bonus_period,
             "image_url": a.get("primary_image_url"),
-            "ah_url": f"https://www.ah.nl{a['web_path']}" if a.get("web_path") else None,
+            "product_url": ah_url,
+            "ah_url": ah_url,
+            "app_only": False,
             "match_status": status,
             "vivino_wine_id": wid,
             "vivino_name": vw.get("full_name") if vw else None,
@@ -391,10 +456,115 @@ def main() -> None:
         else:
             bucket["unmatched"] += 1
 
+    # Merge optional extra supermarkets (Dirk, Jumbo, Picnic) from match_stores.py
+    counts_by_store: dict[str, int] = {}
+    for rec in exported:
+        counts_by_store[rec["store"]] = counts_by_store.get(rec["store"], 0) + 1
+
+    for extra_path in args.extra_matched:
+        ep = Path(extra_path)
+        if not ep.exists():
+            continue
+        raw_extra = json.loads(ep.read_text(encoding="utf-8"))
+        extra_wines = raw_extra["wines"] if isinstance(raw_extra, dict) else raw_extra
+        for ew in extra_wines:
+            if ew.get("is_alcohol_free") or ew.get("is_multipack"):
+                continue
+            store = str(ew["store"])
+            ssku = str(ew.get("store_sku") or ew["sku"])
+            if not ew.get("in_stock", True):
+                continue
+            wtype = ew.get("wine_type") or "red"
+            if wtype not in ("red", "white", "rose", "sparkling", "fortified", "dessert"):
+                continue
+            wid = int(ew["vivino_wine_id"]) if ew.get("vivino_wine_id") else None
+            vw = wines.get(wid) if wid else None
+            vt_raw = ew.get("taste") or (tastes_map.get(wid) if wid else None)
+            taste = classify_taste(vt_raw)
+            grapes = []
+            if vw and vw.get("grapes_json"):
+                try:
+                    grapes = json.loads(vw["grapes_json"])
+                except Exception:
+                    grapes = []
+            rating_val = ew.get("rating")
+            rcnt_val = ew.get("ratings_count")
+            status = ew.get("match_status") or "unmatched"
+
+            reg = float(ew.get("regular_price_eur") or ew["price_eur"])
+            cur = float(ew["price_eur"])
+            is_offer = bool(ew.get("is_offer"))
+            mb_desc = ew.get("multibuy_desc")
+            min_q = int(ew.get("min_qualifying_qty") or 1)
+            mb_unit = ew.get("multibuy_effective_unit_eur") or ew.get("multibuy_per_bottle_eur")
+            if mb_desc and mb_unit is None:
+                mb_unit = compute_multibuy_unit_price(mb_desc, reg, min_q)
+
+            rec = {
+                "sku": f"{store}:{ssku}",
+                "ah_sku": None,
+                "title": clean_display_title(ew["title"], store),
+                "brand": ew.get("brand"),
+                "store": store,
+                "private_label": False,
+                "wine_type": wtype,
+                "size": ew.get("size"),
+                "volume_ml": ew.get("volume_ml"),
+                "is_standard_75cl": bool(ew.get("is_standard_75cl")),
+                "price_eur": round(cur, 2),
+                "regular_price_eur": round(reg, 2),
+                "promo_price_eur": round(float(ew["promo_price_eur"]), 2) if ew.get("promo_price_eur") is not None else None,
+                "price_was_eur": round(float(ew["price_was_eur"]), 2) if ew.get("price_was_eur") is not None else (round(reg, 2) if is_offer and reg > cur else None),
+                "card_price_eur": None,
+                "price_per_75cl_eur": ew.get("price_per_75cl_eur"),
+                "is_offer": is_offer,
+                "is_online_only_offer": bool(ew.get("is_online_only_offer")),
+                "promo_eligibility": None,
+                "is_multibuy": bool(mb_desc),
+                "min_qualifying_qty": min_q,
+                "multibuy_desc": mb_desc,
+                "multibuy_effective_unit_eur": round(float(mb_unit), 2) if mb_unit is not None else None,
+                "upcoming_bonus": ew.get("upcoming_bonus"),
+                "discount_desc": ew.get("discount_desc"),
+                "bonus_start_date": ew.get("bonus_start_date"),
+                "bonus_end_date": ew.get("bonus_end_date"),
+                "bonus_period_desc": ew.get("bonus_period_desc"),
+                "image_url": ew.get("image_url"),
+                "product_url": ew.get("product_url"),
+                "ah_url": None,
+                "app_only": bool(ew.get("app_only") or ew.get("availability") == "app_only" or store == "picnic"),
+                "match_status": status,
+                "vivino_wine_id": wid,
+                "vivino_name": ew.get("vivino_name") or (vw.get("full_name") if vw else None),
+                "winery": ew.get("winery") or (vw.get("winery_name") if vw else None),
+                "region": ew.get("region") or (vw.get("region_name") if vw else None),
+                "country": normalize_country((vw.get("country_name") if vw else None) or ew.get("country")),
+                "grapes": grapes,
+                "vivino_url": ew.get("vivino_url") or (vw.get("vivino_url") if vw else None),
+                "rating": round(float(rating_val), 1) if rating_val is not None else None,
+                "ratings_count": int(rcnt_val) if rcnt_val is not None else None,
+                "taste": taste,
+            }
+            exported.append(rec)
+            counts_by_store[store] = counts_by_store.get(store, 0) + 1
+            bucket = counts_by_type.setdefault(
+                wtype, {"total": 0, "matched": 0, "matched_75cl_100plus": 0, "private_label": 0, "unmatched": 0, "with_taste": 0}
+            )
+            bucket["total"] += 1
+            if status == "matched" and rec["rating"] is not None:
+                bucket["matched"] += 1
+                if rec["is_standard_75cl"] and (rec["ratings_count"] or 0) >= 100:
+                    bucket["matched_75cl_100plus"] += 1
+                if taste["sweetness"] is not None or taste["intensity"] is not None:
+                    bucket["with_taste"] += 1
+            else:
+                bucket["unmatched"] += 1
+
     out_dir = Path(args.out_dir)
     summary = {
         "generated_at": utcnow(),
         "total_active_skus": len(exported),
+        "by_store": counts_by_store,
         "by_type": counts_by_type,
     }
     atomic_write_json(out_dir / "wines.json", {"generated_at": summary["generated_at"], "wines": exported})

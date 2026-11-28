@@ -1,46 +1,53 @@
 {
-  "generated_at": "2026-11-28T10:28:30Z",
-  "total_active_skus": 814,
+  "generated_at": "2026-11-28T11:13:10Z",
+  "total_active_skus": 1685,
+  "by_store": {
+    "ah": 580,
+    "gall": 234,
+    "dirk": 145,
+    "jumbo": 410,
+    "picnic": 316
+  },
   "by_type": {
     "sparkling": {
-      "total": 81,
-      "matched": 69,
-      "matched_75cl_100plus": 60,
+      "total": 162,
+      "matched": 138,
+      "matched_75cl_100plus": 108,
       "private_label": 5,
-      "unmatched": 7,
-      "with_taste": 68
+      "unmatched": 19,
+      "with_taste": 137
     },
     "white": {
-      "total": 324,
-      "matched": 204,
-      "matched_75cl_100plus": 189,
+      "total": 664,
+      "matched": 456,
+      "matched_75cl_100plus": 368,
       "private_label": 62,
-      "unmatched": 58,
-      "with_taste": 192
+      "unmatched": 146,
+      "with_taste": 421
     },
     "fortified": {
-      "total": 38,
-      "matched": 27,
-      "matched_75cl_100plus": 18,
+      "total": 75,
+      "matched": 53,
+      "matched_75cl_100plus": 34,
       "private_label": 9,
-      "unmatched": 2,
-      "with_taste": 25
+      "unmatched": 13,
+      "with_taste": 46
     },
     "red": {
-      "total": 275,
-      "matched": 194,
-      "matched_75cl_100plus": 184,
+      "total": 581,
+      "matched": 427,
+      "matched_75cl_100plus": 363,
       "private_label": 35,
-      "unmatched": 46,
-      "with_taste": 192
+      "unmatched": 119,
+      "with_taste": 423
     },
     "rose": {
-      "total": 92,
-      "matched": 45,
-      "matched_75cl_100plus": 39,
+      "total": 199,
+      "matched": 110,
+      "matched_75cl_100plus": 83,
       "private_label": 19,
-      "unmatched": 28,
-      "with_taste": 44
+      "unmatched": 70,
+      "with_taste": 104
     },
     "dessert": {
       "total": 4,
