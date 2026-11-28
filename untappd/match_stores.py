@@ -59,17 +59,25 @@ def norm_text(s: str | None) -> str:
     if not s:
         return ""
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
+    s = re.sub(r"\b6\.66\b", "666", s)
     s = re.sub(r"[^a-z0-9.]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+VARIANT_NUMBERS = {"6", "7", "8", "9", "10", "12", "45", "150", "175", "666", "8.6"}
 
 
 def tokens(s: str | None, drop_stops: bool = True) -> set[str]:
     t = norm_text(s).split()
     out = set()
     for w in t:
+        if w in VARIANT_NUMBERS:
+            out.add(w)
+            continue
         if len(w) <= 1:
             continue
-        if re.fullmatch(r"\d+(?:\.\d+)?", w) and w not in ("8.6", "666", "10", "8", "6", "12", "150", "45"):
+        if re.fullmatch(r"\d+(?:\.\d+)?", w):
             continue
         if drop_stops and w in STOPWORDS:
             continue
@@ -220,16 +228,34 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
     unprompted_variants = (
         "proeftuin", "vatgerijpt", "tarwewijn", "heritage", "mega blend", "horal",
         "gisttank", "barrel aged", "barrel selection", "bourbon", "whisky", "whiskey",
-        "rum", "gin", "oak aged", "dunkel", "kristall", "dark", "special edition",
+        "rum", "rhum", "gin", "oak aged", "dunkel", "kristall", "dark", "special edition",
         "grand cru", "cuvee", "reserve", "reserva", "limited", "radler", "kriek",
         "cherry", "mango", "lemon", "grapefruit",
     )
     for kw in unprompted_variants:
         if kw in cand_full and kw not in src_full:
-            # Allow "whisky"/"whiskey" spelling equivalence
+            # Allow "whisky"/"whiskey" and "rum"/"rhum" spelling equivalence
             if kw in ("whisky", "whiskey") and ("whisky" in src_full or "whiskey" in src_full):
                 continue
+            if kw in ("rum", "rhum") and ("rum" in src_full or "rhum" in src_full):
+                continue
             edition_pen -= 0.35
+
+    # Bidirectional barrel-aged guard: never match a barrel-aged/oak-aged SKU to the base beer
+    barrel_cues = ("barrel aged", "oak aged", "vatgerijpt", "bourbon", "whisky", "whiskey", "rum", "rhum", "cognac", "calvados", "sherry", "sauternes")
+    for kw in barrel_cues:
+        if kw in src_full and kw not in cand_full:
+            if kw in ("whisky", "whiskey") and ("whisky" in cand_full or "whiskey" in cand_full):
+                continue
+            if kw in ("rum", "rhum") and ("rum" in cand_full or "rhum" in cand_full):
+                continue
+            edition_pen -= 0.45
+
+    # Variant number mismatch guard (e.g. Rochefort 8 vs Rochefort 6, Westvleteren 12 vs 8)
+    src_nums = src_all & VARIANT_NUMBERS
+    cand_nums = tokens(h_name, drop_stops=False) & VARIANT_NUMBERS
+    if src_nums and cand_nums and not (src_nums & cand_nums):
+        edition_pen -= 0.55
 
     # Penalize vintage years in Untappd name when not present in store title
     cand_years = set(re.findall(r"\b(19\d{2}|20\d{2})\b", cand_name))
@@ -359,7 +385,7 @@ def main() -> None:
     stats: dict[str, dict[str, int]] = {}
     for r, qs in row_queries:
         st = r["store"]
-        srec = stats.setdefault(st, {"matched": 0, "unmatched": 0})
+        srec = stats.setdefault(st, {"matched": 0, "ambiguous": 0, "unmatched": 0})
         cands_by_bid: dict[int, dict[str, Any]] = {}
         for q in qs:
             for h in query_hits.get(q, [])[:8]:
@@ -367,17 +393,23 @@ def main() -> None:
                 if bid not in cands_by_bid:
                     cands_by_bid[bid] = h
 
-        best_score = -99.0
-        best_hit: dict[str, Any] | None = None
-        best_reason = "no_hits"
+        scored: list[tuple[float, dict[str, Any], str]] = []
         for h in cands_by_bid.values():
             sc, reason = score_candidate(r, h)
-            if sc > best_score:
-                best_score = sc
-                best_hit = h
-                best_reason = reason
+            scored.append((sc, h, reason))
+        scored.sort(key=lambda t: t[0], reverse=True)
 
-        if best_hit is not None and best_score >= args.min_score:
+        best_score = scored[0][0] if scored else -99.0
+        best_hit = scored[0][1] if scored else None
+        best_reason = scored[0][2] if scored else "no_hits"
+        is_tie = (
+            len(scored) >= 2
+            and best_score >= args.min_score
+            and (best_score - scored[1][0]) < 0.03
+            and int(scored[0][1]["bid"]) != int(scored[1][1]["bid"])
+        )
+
+        if best_hit is not None and best_score >= args.min_score and not is_tie:
             upsert_untappd_beer(uconn, best_hit, now)
             uconn.execute(
                 """
@@ -388,6 +420,17 @@ def main() -> None:
                 (st, r["sku"], int(best_hit["bid"]), best_score, best_reason, now),
             )
             srec["matched"] += 1
+        elif is_tie:
+            tie_reason = f"tie({scored[0][1]['bid']}:{scored[0][0]} vs {scored[1][1]['bid']}:{scored[1][0]})"
+            uconn.execute(
+                """
+                INSERT OR REPLACE INTO store_untappd_matches (
+                    store, sku, bid, match_status, confidence, method, reason, matched_at
+                ) VALUES (?, ?, NULL, 'ambiguous', ?, 'algolia_scored_v1', ?, ?)
+                """,
+                (st, r["sku"], best_score, tie_reason, now),
+            )
+            srec["ambiguous"] += 1
         else:
             uconn.execute(
                 """

@@ -303,17 +303,33 @@ def algolia_batch(queries: list[tuple[str, bool]], hits_per_page: int = 8, worke
 
 
 def refresh_matched_beers(db_path: Path) -> int:
-    """Refresh Untappd rating_score / rating_count for all already-matched beer IDs."""
+    """Refresh Untappd rating_score / rating_count for all already-matched beer IDs across AH + all stores."""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        """
-        SELECT DISTINCT ub.bid, ub.beer_name, ub.brewery_name
-        FROM ah_untappd_matches m
-        JOIN untappd_beers ub ON ub.bid = m.bid
-        WHERE m.match_status = 'matched' AND m.bid IS NOT NULL
-        """
-    ).fetchall()
+    has_sm = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_untappd_matches'"
+    ).fetchone()
+    if has_sm:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT ub.bid, ub.beer_name, ub.brewery_name
+            FROM untappd_beers ub
+            WHERE ub.bid IN (
+                SELECT bid FROM ah_untappd_matches WHERE match_status = 'matched' AND bid IS NOT NULL
+                UNION
+                SELECT bid FROM store_untappd_matches WHERE match_status = 'matched' AND bid IS NOT NULL
+            )
+            """
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT ub.bid, ub.beer_name, ub.brewery_name
+            FROM ah_untappd_matches m
+            JOIN untappd_beers ub ON ub.bid = m.bid
+            WHERE m.match_status = 'matched' AND m.bid IS NOT NULL
+            """
+        ).fetchall()
     queries = [(f"{r['brewery_name']} {r['beer_name']}", True) for r in rows]
     hit_lists = algolia_batch(queries, hits_per_page=8)
     now = utcnow()

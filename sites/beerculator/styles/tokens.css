@@ -35,6 +35,7 @@
 
   /* Fixed tab dot colours */
   --dot-beer: #3ea86b;
+  --dot-cider: #d99b38;
   --dot-na: #58a6bd;
 
   /* Neutral window / chart chrome */
@@ -72,6 +73,12 @@
   --space-5: 20px;
   --space-6: 24px;
   --max-width: 1180px;
+}
+
+body[data-beer-tab="cider_radler"] {
+  --accent: #8c5a18;
+  --accent-hover: #6e4511;
+  --tab-accent: #d99b38;
 }
 
 body[data-beer-tab="na"] {

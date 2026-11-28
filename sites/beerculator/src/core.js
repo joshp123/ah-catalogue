@@ -1,9 +1,10 @@
 /**
  * Pure domain core for Beerculator (multi-store).
- * Zero DOM dependencies: grouped store registry matching Albert Wine,
- * active-today Europe/Amsterdam offer resolution, Untappd style taxonomy,
- * 0.15★ dominance-trimmed best-value band, cross-store pack deduplication,
- * store-level band stats, sorting, and aisle lookup.
+ * Zero DOM dependencies: additive drink tabs (Beer, Cider & radler, 0.0),
+ * multi-select style checkboxes (with Fruit & pastry opt-in),
+ * grouped store registry matching Albert Wine, active-today & next-week
+ * Europe/Amsterdam offer resolution, 0.15★ dominance-trimmed best-value band,
+ * cross-store pack deduplication, store-level band stats, sorting, and aisle lookup.
  */
 
 export const BAND_EPS = 0.15;
@@ -11,8 +12,11 @@ export const DOMINANCE_RATIO = 0.75; // drop a beer if one rated >= costs 25% le
 
 export const BEER_TABS = [
   { id: "beer", label: "Beer", color: "#1b5e38", dotColor: "#3ea86b" },
+  { id: "cider_radler", label: "Cider & radler", color: "#8c5a18", dotColor: "#d99b38" },
   { id: "na", label: "0.0", color: "#225c6e", dotColor: "#58a6bd" },
 ];
+
+export const DEFAULT_TAB_IDS = ["beer"];
 
 export const STORE_GROUPS = [
   { id: "supermarket", label: "Supermarkets", defaultOn: true },
@@ -51,26 +55,72 @@ export function getStoreMeta(id) {
 
 export const STYLE_DEFS = {
   beer: [
-    { id: "all", label: "All beers", description: "Every matched alcoholic beer and cider across selected stores." },
-    { id: "pils_lager", label: "Pils & lager", description: "Crisp everyday pilsners and lagers (Hertog Jan, Heineken, Corona)." },
-    { id: "blond", label: "Blond", description: "Smooth, lightly malty blond ales under 7.5% (Leffe Blonde, Brugse Zot)." },
-    { id: "tripel_strong", label: "Tripel & strong", description: "Strong golden Belgian ales and tripels at 7.5%+ (Tripel Karmeliet, Duvel, La Chouffe)." },
-    { id: "dubbel_quad", label: "Dubbel & quad", description: "Rich dark abbey ales, quadrupels, and barleywines (Rochefort 10, Grand Prestige)." },
-    { id: "ipa", label: "IPA & pale ale", description: "Hoppy, citrusy or hazy IPAs and pale ales (Lagunitas, Punk IPA, Jopen)." },
-    { id: "wit_weizen", label: "Wit & weizen", description: "Unfiltered wheat beers with citrus or banana notes (Weihenstephaner, IJwit, Hoegaarden)." },
-    { id: "bock_stout", label: "Bock & stout", description: "Toasty seasonal bocks, stouts, and porters (Guinness, Grolsch Herfstbock)." },
-    { id: "fruit_radler_cider", label: "Fruit & cider", description: "Sweet fruit beers, krieks, radlers, ciders, and Desperados." },
-    { id: "strong_lager", label: "Strong lager", description: "High-ABV 7.5%–11.6% strong lager cans (8.6, Grolsch Kanon)." },
+    { id: "pils_lager", label: "Pils & lager", description: "Pilsners, helles, export, Mexican & dark lagers.", defaultOn: true },
+    { id: "blond", label: "Blond & golden", description: "Belgian blond, saison, golden ale, kölsch & amber ale.", defaultOn: true },
+    { id: "tripel_strong", label: "Tripel & strong", description: "Tripels, Belgian strong golden ales & bière brut.", defaultOn: true },
+    { id: "dubbel_quad", label: "Dubbel & quad", description: "Dark abbey ales, quadrupels, barleywines & strong ales.", defaultOn: true },
+    { id: "ipa", label: "IPA & pale ale", description: "West Coast, hazy/NEIPA, double/triple IPA & pale ales.", defaultOn: true },
+    { id: "wit_weizen", label: "Wit & weizen", description: "Witbier, hefeweizen, dunkelweizen & wheat ales.", defaultOn: true },
+    { id: "bock_stout", label: "Bock & stout", description: "Bocks, doppelbocks, stouts & porters (excluding pastry).", defaultOn: true },
+    { id: "lambic_wild", label: "Lambic & wild", description: "Traditional gueuze, kriek, oud bruin, Flanders red & wild ales.", defaultOn: true },
+    { id: "strong_lager", label: "Strong lager", description: "High-ABV strong lager cans (8.6, Kanon).", defaultOn: true },
+    { id: "other_beer", label: "Other styles", description: "Spiced, smoked, honey, historical & specialty grain beers.", defaultOn: true },
+    { id: "fruit_pastry", label: "Fruit & pastry", description: "Smoothie & fruited sours, pastry stouts, milkshake IPAs & fruit beers.", defaultOn: false, group: "hype" },
+  ],
+  cider_radler: [
+    { id: "cider", label: "Cider & perry", description: "Dry, sweet, traditional & fruit ciders and perries.", defaultOn: true },
+    { id: "radler_shandy", label: "Radler & flavoured", description: "Radlers, shandies & tequila-flavoured beers (Desperados).", defaultOn: true },
   ],
   na: [
-    { id: "all", label: "All 0.0", description: "Every matched alcohol-free beer, radler, and cider (≤0.5% ABV)." },
-    { id: "pils_lager", label: "Pils & lager", description: "Alcohol-free pilsners and lagers." },
-    { id: "blond_dark", label: "Blond & dark", description: "Alcohol-free blonds, dubbels, tripels, and stouts." },
-    { id: "ipa", label: "IPA", description: "Alcohol-free hoppy IPAs and pale ales." },
-    { id: "wit_weizen", label: "Wit & weizen", description: "Alcohol-free wheat beers and weizens." },
-    { id: "radler_fruit", label: "Radler & fruit", description: "0.0 radlers, fruit beers, and ciders." },
+    { id: "pils_lager", label: "0.0 Pils & lager", description: "Alcohol-free pilsners and lagers.", defaultOn: true },
+    { id: "blond_dark", label: "0.0 Blond & dark", description: "Alcohol-free blonds, dubbels, tripels & stouts.", defaultOn: true },
+    { id: "ipa", label: "0.0 IPA & pale ale", description: "Alcohol-free hoppy IPAs and pale ales.", defaultOn: true },
+    { id: "wit_weizen", label: "0.0 Wit & weizen", description: "Alcohol-free wheat beers and weizens.", defaultOn: true },
+    { id: "radler_fruit", label: "0.0 Radler & cider", description: "0.0 radlers, fruit beers & ciders.", defaultOn: true },
   ],
 };
+
+export function styleKey(tabId, styleId) {
+  return `${tabId}:${styleId}`;
+}
+
+export function getDefaultStyleKeys() {
+  const keys = new Set();
+  for (const [tabId, defs] of Object.entries(STYLE_DEFS)) {
+    for (const def of defs) {
+      if (def.defaultOn) keys.add(styleKey(tabId, def.id));
+    }
+  }
+  return keys;
+}
+
+export function getAllStyleKeysForTabs(tabs) {
+  const keys = [];
+  for (const t of BEER_TABS) {
+    if (!tabs.has(t.id)) continue;
+    for (const def of STYLE_DEFS[t.id] || []) {
+      keys.push(styleKey(t.id, def.id));
+    }
+  }
+  return keys;
+}
+
+export function getDefaultStyleKeysForTabs(tabs) {
+  const keys = [];
+  for (const t of BEER_TABS) {
+    if (!tabs.has(t.id)) continue;
+    for (const def of STYLE_DEFS[t.id] || []) {
+      if (def.defaultOn) keys.push(styleKey(t.id, def.id));
+    }
+  }
+  return keys;
+}
+
+export function getPrimaryTab(tabs) {
+  if (tabs.has("beer")) return "beer";
+  if (tabs.has("cider_radler")) return "cider_radler";
+  return "na";
+}
 
 export function getAxisMeta(axis) {
   if (axis === "ppu") {
@@ -134,9 +184,6 @@ export function getAmsterdamToday() {
   }).format(new Date());
 }
 
-/**
- * Validate external retailer/Untappd URLs before placing them in href/src.
- */
 export function safeHttpUrl(raw) {
   if (!raw || typeof raw !== "string") return null;
   try {
@@ -149,10 +196,9 @@ export function safeHttpUrl(raw) {
 
 /**
  * Re-evaluate a pack's active price in Europe/Amsterdam time.
- * Each offer's own start/end dates are checked so future promotions never
- * activate early and expired promotions revert cleanly to regular price.
+ * When previewNextWeek=true, evaluates upcoming_bonus offers at next week's price.
  */
-export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
+export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday(), { previewNextWeek = false } = {}) {
   const reg = pk.regular_price_eur ?? (pk.price_was_eur || pk.price_eur);
   const curStart = pk.bonus_start_date || null;
   const curEnd = pk.bonus_end_date || null;
@@ -163,6 +209,7 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
   let was = pk.price_was_eur;
   let isBonus = Boolean(pk.is_bonus);
   let upcoming = pk.upcoming_bonus || null;
+  let isNextWeekOffer = false;
 
   if ((curNotStarted || curExpired) && isBonus) {
     eur = reg;
@@ -170,18 +217,23 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
     isBonus = false;
   }
 
-  if (upcoming && upcoming.price_eur && (upcoming.min_qty || 1) <= 1) {
+  if (upcoming && upcoming.price_eur) {
     const upStart = upcoming.start_date || null;
     const upEnd = upcoming.end_date || null;
     const upStarted = Boolean(upStart && upStart <= todayNl);
     const upExpired = Boolean(upEnd && upEnd < todayNl);
-    if (upStarted && !upExpired) {
+    if (upStarted && !upExpired && (upcoming.min_qty || 1) <= 1) {
       eur = upcoming.price_eur;
       was = reg > eur ? reg : null;
       isBonus = Boolean(was);
       upcoming = null;
     } else if (upExpired) {
       upcoming = null;
+    } else if (previewNextWeek && upStart && upStart > todayNl && upcoming.price_eur < reg) {
+      eur = upcoming.price_eur;
+      was = reg;
+      isBonus = true;
+      isNextWeekOffer = true;
     }
   }
 
@@ -197,6 +249,7 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
     price_eur: eur,
     price_was_eur: was,
     is_bonus: isBonus,
+    is_next_week_offer: isNextWeekOffer,
     upcoming_bonus: upcoming,
     eur_per_litre: ppl,
     eur_per_unit: ppu,
@@ -231,10 +284,14 @@ export function getTabMeta(id) {
 }
 
 export function computeViewModel(allBeers, state) {
-  const ax = state.tab === "na" ? "ppl" : state.axis;
+  const activeTabs = state.tabs;
+  const primaryTab = getPrimaryTab(activeTabs);
+  const canUsePpu = !activeTabs.has("na");
+  const ax = canUsePpu ? state.axis : "ppl";
   const meta = getAxisMeta(ax);
   const todayNl = getAmsterdamToday();
   const activeStores = state.stores;
+  const previewNextWeek = state.bonusFilter === "next_week";
 
   const availableStoresSet = new Set();
   for (const b of allBeers) {
@@ -244,42 +301,70 @@ export function computeViewModel(allBeers, state) {
   }
   const availableStores = STORES.filter((s) => availableStoresSet.has(s.id));
 
-  const tabCounts = { beer: 0, na: 0 };
+  const tabCounts = { beer: 0, cider_radler: 0, na: 0 };
   const storeCounts = {};
   for (const s of STORES) storeCounts[s.id] = 0;
+
+  let nextWeekCount = 0;
+  let nextWeekStart = null;
 
   for (const b of allBeers) {
     const storesInBeer = new Set((b.packs || []).map((pk) => pk.store || "ah"));
     const matchesStore = [...storesInBeer].some((st) => activeStores.has(st));
     if (matchesStore && tabCounts[b.tab] !== undefined) tabCounts[b.tab] += 1;
-    if (b.tab === state.tab) {
+    if (activeTabs.has(b.tab)) {
       for (const st of storesInBeer) {
         if (storeCounts[st] !== undefined) storeCounts[st] += 1;
+      }
+      if (matchesStore && state.selectedStyles.has(styleKey(b.tab, b.style_group))) {
+        for (const pk of b.packs || []) {
+          if (!activeStores.has(pk.store || "ah")) continue;
+          const up = pk.upcoming_bonus;
+          if (up && up.start_date && up.start_date > todayNl && up.price_eur) {
+            nextWeekCount += 1;
+            if (!nextWeekStart || up.start_date < nextWeekStart) nextWeekStart = up.start_date;
+            break;
+          }
+        }
       }
     }
   }
 
   const tabPool = allBeers.filter(
-    (b) => b.tab === state.tab && (b.packs || []).some((pk) => activeStores.has(pk.store || "ah"))
+    (b) => activeTabs.has(b.tab) && (b.packs || []).some((pk) => activeStores.has(pk.store || "ah"))
   );
-  const styleDefs = STYLE_DEFS[state.tab] || STYLE_DEFS.beer;
+
   const styleCounts = {};
-  for (const def of styleDefs) {
-    styleCounts[def.id] = def.id === "all" ? tabPool.length : tabPool.filter((b) => b.style_group === def.id).length;
+  for (const t of BEER_TABS) {
+    if (!activeTabs.has(t.id)) continue;
+    for (const def of STYLE_DEFS[t.id] || []) {
+      styleCounts[styleKey(t.id, def.id)] = 0;
+    }
+  }
+  for (const b of tabPool) {
+    const k = styleKey(b.tab, b.style_group);
+    if (styleCounts[k] !== undefined) styleCounts[k] += 1;
   }
 
   const metricKey = ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
   const universeRaw = [];
 
   for (const b of tabPool) {
-    if (state.styleFilter !== "all" && b.style_group !== state.styleFilter) continue;
+    if (!state.selectedStyles.has(styleKey(b.tab, b.style_group))) continue;
     const resolvedPacks = b.packs
       .filter((pk) => activeStores.has(pk.store || "ah"))
-      .map((pk) => resolvePackPricing(pk, b.abv, todayNl))
+      .map((pk) => resolvePackPricing(pk, b.abv, todayNl, { previewNextWeek }))
       .filter((pk) => pk[metricKey] != null && pk[metricKey] > 0);
     if (!resolvedPacks.length) continue;
-    resolvedPacks.sort((a, c) => a[metricKey] - c[metricKey] || a.price_eur - c.price_eur);
-    const bp = resolvedPacks[0];
+
+    // When filtering to next week's bonus, consider packs that actually have an upcoming deal
+    const pool = previewNextWeek
+      ? resolvedPacks.filter((pk) => pk.is_next_week_offer)
+      : resolvedPacks;
+    if (!pool.length) continue;
+
+    pool.sort((a, c) => a[metricKey] - c[metricKey] || a.price_eur - c.price_eur);
+    const bp = pool[0];
     const storeSet = new Set(resolvedPacks.map((pk) => pk.store));
     universeRaw.push({ b, bp, resolvedPacks, storeCount: storeSet.size, x: bp[metricKey], y: b.rating });
   }
@@ -315,7 +400,12 @@ export function computeViewModel(allBeers, state) {
     const dominatesCheaper = frontierAt(pt.x * DOMINANCE_RATIO) >= pt.y - 1e-9;
     const inBand = gap <= BAND_EPS + 1e-9 && !dominatesCheaper;
     const inPriceWindow = pt.x >= state.minPrice - 1e-9 && (isUnboundedMax || pt.x <= state.maxPrice + 1e-9);
-    const matchesOffer = !state.offerOnly || pt.bp.is_bonus;
+    const matchesOffer =
+      state.bonusFilter === "all"
+        ? true
+        : state.bonusFilter === "this_week"
+          ? pt.bp.is_bonus
+          : pt.bp.is_next_week_offer;
     const inSelection = inBand && inPriceWindow && matchesOffer;
     const sk = `${Math.round(pt.x * 10)}_${Math.round(pt.y * 20)}`;
     const stackIndex = stackKeyCount.get(sk) || 0;
@@ -330,7 +420,6 @@ export function computeViewModel(allBeers, state) {
     tableRows.sort((a, c) => c.y - a.y || a.x - c.x || (c.b.ratings_count || 0) - (a.b.ratings_count || 0));
   }
 
-  // Per-store counts and top pick inside the active selection (matches Albert Wine legend & takeaway)
   const storeSelectionCounts = {};
   const storeBestInWindow = new Map();
   for (const p of tableRows) {
@@ -344,6 +433,8 @@ export function computeViewModel(allBeers, state) {
 
   return {
     ax,
+    canUsePpu,
+    primaryTab,
     meta,
     todayNl,
     minDom,
@@ -351,8 +442,9 @@ export function computeViewModel(allBeers, state) {
     availableStores,
     tabCounts,
     storeCounts,
-    styleDefs,
     styleCounts,
+    nextWeekCount,
+    nextWeekStart,
     points,
     frontier,
     tableRows,
@@ -383,7 +475,6 @@ export function searchAllBeers(allBeers, query, activeStores = null, todayNl = g
       : true;
     let score = (inActive ? 1000 : 0) + (b.ratings_count || 0) / 10000;
     if (b.display_name.toLowerCase().startsWith(q)) score += 100;
-    // Resolve pack pricing using the exact same date logic as the chart
     const resolvedPacks = (b.packs || [])
       .map((pk) => resolvePackPricing(pk, b.abv, todayNl))
       .filter((pk) => pk.eur_per_litre != null && pk.eur_per_litre > 0);

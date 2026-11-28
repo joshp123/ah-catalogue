@@ -99,7 +99,12 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     for (const entry of dotEntries) {
       const { circle, p } = entry;
       const inWin = p.x >= minC - 1e-9 && (isUnboundedMax || p.x <= maxC + 1e-9);
-      const okBns = !state.offerOnly || p.bp.is_bonus;
+      const okBns =
+        state.bonusFilter === "all"
+          ? true
+          : state.bonusFilter === "this_week"
+            ? p.bp.is_bonus
+            : p.bp.is_next_week_offer;
       const inSel = p.inBand && inWin && okBns;
       const isSel = state.selectedBid === p.b.bid || state.pinnedBid === p.b.bid;
       const isHov = state.hoveredBid === p.b.bid;
@@ -160,9 +165,10 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       : { top: 22, right: 20, bottom: 38, left: 40 };
 
     const maxRatingSeen = vm.points.length ? Math.max(...vm.points.map((p) => p.y)) : 4.1;
-    const minR = state.tab === "na" ? 2.2 : 2.65;
+    const onlyNa = state.tabs && state.tabs.size === 1 && state.tabs.has("na");
+    const minR = onlyNa ? 2.2 : 2.65;
     const maxR = Math.max(4.15, Math.ceil((maxRatingSeen + 0.08) * 10) / 10);
-    const accentColor = getTabMeta(state.tab).color;
+    const accentColor = getTabMeta(vm.primaryTab).color;
 
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
@@ -234,7 +240,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     });
     svg.append(winRect, wxMinEl, wxMaxEl);
 
-    const yTicks = state.tab === "na"
+    const yTicks = onlyNa
       ? [2.4, 2.8, 3.2, 3.6, 4.0]
       : maxR > 4.25
         ? [2.8, 3.2, 3.6, 4.0, 4.4]

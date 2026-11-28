@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,18 @@ from untappd_sync import DEFAULT_AH_DB, DEFAULT_UNTAPPD_DB, load_ah_beers
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "sites" / "beerculator" / "data"
 DEFAULT_STORES_DB = Path.home() / "grocery-catalogue" / "beer_stores.sqlite"
+STYLE_MAP_PATH = Path(__file__).resolve().parent / "style_map.json"
+
+
+def load_style_map() -> tuple[set[str], dict[str, tuple[str, str]]]:
+    raw = json.loads(STYLE_MAP_PATH.read_text(encoding="utf-8"))
+    excluded = {s.strip() for s in raw.get("exclude", []) if s}
+    mapped = {k.strip(): (v[0], v[1]) for k, v in raw.get("styles", {}).items() if v}
+    return excluded, mapped
+
+
+STYLE_EXCLUDED, STYLE_MAP = load_style_map()
+UNMAPPED_STYLES_SEEN: set[str] = set()
 
 
 def utcnow() -> str:
@@ -39,29 +52,6 @@ def utcnow() -> str:
 
 def amsterdam_today() -> str:
     return datetime.now(ZoneInfo("Europe/Amsterdam")).strftime("%Y-%m-%d")
-
-
-def infer_pack_dims(sku: dict[str, Any]) -> tuple[int, int | None]:
-    pc = sku.get("pack_count") or 1
-    uml = sku.get("unit_ml")
-    vol_l = float(sku.get("volume_l") or 0)
-    if pc == 1 and vol_l >= 5.0:
-        if abs(vol_l - 7.92) < 0.05:
-            return 24, 330
-        if abs(vol_l - 7.2) < 0.05:
-            return 24, 300
-        if abs(vol_l - 6.0) < 0.05:
-            return 24, 250
-        if abs(vol_l - 12.0) < 0.05:
-            return 24, 500
-    if pc == 1 and vol_l >= 1.5 and "pack" in (sku.get("title") or "").lower():
-        if abs(vol_l - 3.96) < 0.05:
-            return 12, 330
-        if abs(vol_l - 3.6) < 0.05:
-            return 12, 300
-        if abs(vol_l - 3.0) < 0.05:
-            return 12, 250
-    return pc, uml
 
 
 def pack_bucket(pack_count: int, vol_l: float) -> str:
@@ -133,107 +123,57 @@ def classify_beer(
     is_na: bool,
     packs: list[dict[str, Any]],
 ) -> tuple[str | None, str | None]:
-    """Map raw Untappd type_name strings into 9 Beer buckets or 5 0.0 buckets."""
+    """Classify via explicit untappd/style_map.json with zero silent pils_lager catch-all."""
     st = (style or "").strip()
     stl = st.lower()
     nm = display_name.lower()
 
-    if st in ("Non-Alcoholic - Malta", "Non-Alcoholic - Energy Drink", "Root Beer", "Mead - Other"):
+    if st in STYLE_EXCLUDED or stl.startswith("mead"):
         return None, None
     if not any((p.get("volume_l") or 0) > 0 for p in packs):
         return None, None
 
     if is_na or abv <= 0.55:
-        if (
-            any(
-                stl.startswith(p)
-                for p in (
-                    "cider",
-                    "shandy / radler",
-                    "fruit beer",
-                    "lambic",
-                    "sour",
-                    "lager - fruited",
-                    "wheat beer - fruited",
-                    "non-alcoholic - other",
-                )
-            )
-            or "desperados" in nm
-            or "radler" in nm
-        ):
-            return "na", "radler_fruit"
-        if any(stl.startswith(p) for p in ("ipa", "pale ale", "lager - ipl", "non-alcoholic - ipa", "non-alcoholic - pale ale")):
+        mapped = STYLE_MAP.get(st)
+        if mapped:
+            m_tab, m_grp = mapped
+            if m_tab == "cider_radler" or m_grp in ("fruit_pastry", "lambic_wild") or "desperados" in nm or "radler" in nm:
+                return "na", "radler_fruit"
+            if m_grp == "ipa":
+                return "na", "ipa"
+            if m_grp == "wit_weizen":
+                return "na", "wit_weizen"
+            if m_grp == "pils_lager":
+                return "na", "pils_lager"
+            if m_tab == "na":
+                return "na", m_grp
+            return "na", "blond_dark"
+        if any(stl.startswith(p) for p in ("non-alcoholic - ipa", "non-alcoholic - pale ale")):
             return "na", "ipa"
-        if (stl.startswith("wheat beer") or stl.startswith("non-alcoholic - wheat")) and not stl.startswith("wheat beer - other"):
+        if stl.startswith("non-alcoholic - wheat"):
             return "na", "wit_weizen"
-        if any(stl.startswith(p) for p in ("pilsner", "lager", "kellerbier", "non-alcoholic - lager", "non-alcoholic - pilsner")) and "strong" not in stl:
+        if any(stl.startswith(p) for p in ("non-alcoholic - lager", "non-alcoholic - pilsner")):
             return "na", "pils_lager"
+        if "radler" in nm or "desperados" in nm or "cider" in stl:
+            return "na", "radler_fruit"
         return "na", "blond_dark"
 
-    if (
-        any(
-            stl.startswith(p)
-            for p in (
-                "cider",
-                "shandy / radler",
-                "fruit beer",
-                "lambic",
-                "sour",
-                "wild ale",
-                "lager - fruited",
-                "wheat beer - fruited",
-                "pumpkin",
-                "spiced / herbed",
-                "non-alcoholic - other",
-            )
-        )
-        or "desperados" in nm
-    ):
-        return "beer", "fruit_radler_cider"
-    if any(stl.startswith(p) for p in ("ipa", "pale ale - american", "pale ale - new england", "pale ale - english", "pale ale - other", "lager - ipl")):
-        return "beer", "ipa"
-    if any(stl.startswith(p) for p in ("bock", "stout", "porter", "black & tan", "schwarzbier")):
-        return "beer", "bock_stout"
-    if any(
-        stl.startswith(p)
-        for p in (
-            "belgian dubbel",
-            "belgian quadrupel",
-            "belgian strong dark ale",
-            "brown ale",
-            "barleywine",
-            "winter ale",
-            "old / stock ale",
-            "scotch ale",
-            "strong ale",
-        )
-    ):
-        return "beer", "dubbel_quad"
-    if any(stl.startswith(p) for p in ("belgian tripel", "belgian strong golden ale")):
-        return "beer", "tripel_strong"
-    if any(
-        stl.startswith(p)
-        for p in (
-            "belgian blonde",
-            "blonde / golden ale",
-            "belgian enkel",
-            "historical beer",
-            "pale ale - belgian",
-            "farmhouse ale",
-            "wheat beer - other",
-            "red ale",
-            "bitter",
-            "kölsch",
-            "altbier",
-            "cream ale",
-        )
-    ):
-        return ("beer", "tripel_strong") if abv >= 7.5 else ("beer", "blond")
-    if stl.startswith("wheat beer"):
-        return "beer", "wit_weizen"
-    if any(stl.startswith(p) for p in ("lager - strong", "malt liquor")):
-        return "beer", "strong_lager"
-    return "beer", "pils_lager"
+    # Tequila/spirit-flavoured beers like Desperados belong in Cider & radler, not Pils & lager
+    if "desperados" in nm:
+        return "cider_radler", "radler_shandy"
+
+    mapped = STYLE_MAP.get(st)
+    if mapped:
+        m_tab, m_grp = mapped
+        if m_tab == "beer" and m_grp == "blond" and abv >= 7.5:
+            return "beer", "tripel_strong"
+        return m_tab, m_grp
+
+    # Unknown Untappd style: never silently dump into pils_lager; route to other_beer and log once
+    if st and st not in UNMAPPED_STYLES_SEEN:
+        UNMAPPED_STYLES_SEEN.add(st)
+        print(f"WARNING: unmapped Untappd style -> other_beer: {st!r}", file=sys.stderr)
+    return "beer", "other_beer"
 
 
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -344,7 +284,8 @@ def export_catalogue(
         units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
         eur_per_unit = round(open_eur / units, 3) if units > 0 else None
         eur_per_litre = round(open_eur / vol_l, 2)
-        pc, uml = infer_pack_dims(s)
+        pc = int(s.get("pack_count") or 1)
+        uml = s.get("unit_ml")
         store_sku_stats["ah"]["matched"] += 1
 
         by_bid[bid].append(

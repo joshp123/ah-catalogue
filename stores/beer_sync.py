@@ -225,42 +225,69 @@ def connect_beer_db(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def _unit_to_ml(val: float, unit: str) -> int:
+    mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
+    return int(round(val * mult))
+
+
 def parse_beer_pack(size: str | None, title: str | None = None) -> tuple[int, int | None, float | None]:
-    """Return (pack_count, unit_ml, total_volume_l) for Dutch & craft beer packaging."""
-    for raw in (size, title):
-        if not raw:
-            continue
-        s = raw.lower().replace(",", ".").strip()
-        # "24 x 300 ml", "6x33cl", "12 x 0.25 l", "4x440ml"
-        m_pack = re.search(r"(\d+)\s*[x×]\s*([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
-        if m_pack:
-            cnt = int(m_pack.group(1))
-            val = float(m_pack.group(2))
-            unit = m_pack.group(3)
-            unit_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
-            if cnt > 0 and unit_ml > 0:
+    """Return (pack_count, unit_ml, total_volume_l) for Dutch & craft beer packaging.
+
+    Explicit multipack patterns (3-factor like '4 x 6 x 330 ml' then 2-factor
+    like '6x355ml') are checked across BOTH size and title before falling back
+    to single volumes, so a unit-size field like '355 ml' cannot shadow a
+    multipack count in the product title.
+    """
+    candidates = [raw.lower().replace(",", ".").strip() for raw in (size, title) if raw]
+    if not candidates:
+        return 1, None, None
+
+    # Pass 1: 3-factor multipack ("4 x 6 x 330 ml", "6X4X33CL", "8x3x33cl")
+    for s in candidates:
+        m3 = re.search(r"\b(\d+)\s*[x×]\s*(\d+)\s*[x×]\s*([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
+        if m3:
+            c1, c2 = int(m3.group(1)), int(m3.group(2))
+            unit_ml = _unit_to_ml(float(m3.group(3)), m3.group(4))
+            cnt = c1 * c2
+            if 1 <= cnt <= 96 and unit_ml > 0:
                 return cnt, unit_ml, round(cnt * unit_ml / 1000.0, 4)
 
-        # Single volume: "500 ml", "33 cl", "0.75 l", "5l", "6 liter"
+    # Pass 2: 2-factor multipack ("24 x 300 ml", "6x33cl", "12 x 0.25 l", "4x440ml")
+    for s in candidates:
+        m_pack = re.search(r"\b(\d+)\s*[x×]\s*([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
+        if m_pack:
+            cnt = int(m_pack.group(1))
+            unit_ml = _unit_to_ml(float(m_pack.group(2)), m_pack.group(3))
+            if 1 <= cnt <= 96 and unit_ml > 0:
+                return cnt, unit_ml, round(cnt * unit_ml / 1000.0, 4)
+
+    # Pass 3: Single volume across size/title (guard against sub-150ml subtitle typos like '75 ml' vs '750 ml')
+    combined = " ".join(candidates)
+    best_single: int | None = None
+    for s in candidates:
         m_single = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
-        if m_single:
-            val = float(m_single.group(1))
-            unit = m_single.group(2)
-            total_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
-            if total_ml > 0:
-                # Check if title/size specifies pack count like "6-pack" or "krat 24" alongside a unit volume
-                m_cnt = re.search(r"\b(\d+)\s*[-]?\s*(?:pack|stuks|flesjes|blikken|flessen)\b", f"{size or ''} {title or ''}".lower())
-                if m_cnt and total_ml <= 750:
-                    cnt = int(m_cnt.group(1))
-                    if 2 <= cnt <= 36:
-                        return cnt, total_ml, round(cnt * total_ml / 1000.0, 4)
-                # Infer crate dims if reported as total litres (e.g. 7.2L = 24x300ml)
-                vol_l = round(total_ml / 1000.0, 4)
-                if vol_l >= 5.0:
-                    for c, u, target in ((24, 330, 7.92), (24, 300, 7.2), (24, 250, 6.0), (24, 500, 12.0), (18, 500, 9.0)):
-                        if abs(vol_l - target) < 0.05:
-                            return c, u, vol_l
-                return 1, total_ml, vol_l
+        if not m_single:
+            continue
+        ml = _unit_to_ml(float(m_single.group(1)), m_single.group(2))
+        if ml <= 0:
+            continue
+        if best_single is None:
+            best_single = ml
+            if ml >= 150:
+                break
+        elif best_single < 150 and ml >= 150:
+            best_single = ml
+            break
+
+    if best_single is not None:
+        # Check if title/size specifies pack count like "6-pack", "sixpack", or "4 pack" alongside a unit volume
+        m_cnt = re.search(r"\b(\d+)\s*[-]?\s*(?:pack|stuks|flesjes|blikken|flessen)\b", combined)
+        word_cnt = 6 if "sixpack" in combined else (4 if "fourpack" in combined else (12 if "twelvepack" in combined else 0))
+        cnt = int(m_cnt.group(1)) if m_cnt else word_cnt
+        if 2 <= cnt <= 36 and best_single <= 750:
+            return cnt, best_single, round(cnt * best_single / 1000.0, 4)
+        return 1, best_single, round(best_single / 1000.0, 4)
+
     return 1, None, None
 
 
@@ -947,13 +974,22 @@ def parse_hanos_beer_pack(hit: dict[str, Any]) -> tuple[int, int | None, float |
 
     is_keg = any(k in f"{pu} {title.lower()}" for k in ("fust", "keg", "tankbier", "blade", "david", "keykeg"))
 
-    # Case/crate/tray sold per N fles/blik (e.g. "per krat 24 fles", "BRAND PILSENER 30CL")
-    if cu in ("fles", "blik", "stuks"):
+    # Case/crate/tray sold per N fles/blik/stuks/pak (e.g. "per krat 24 fles", "per tray 4 pak" + "SIXPACK 50CL")
+    if cu in ("fles", "blik", "stuks", "pak"):
         cnt = max(1, int(round(num_units))) if num_units > 0 else 1
         t_pc, t_uml, t_vol = parse_beer_pack(None, norm_title)
-        if t_uml and t_pc == 1:
-            return cnt, t_uml, round(cnt * t_uml / 1000.0, 4), is_keg
-        if t_vol:
+        if cu == "pak":
+            if t_uml:
+                total_cnt = cnt * t_pc
+                return total_cnt, t_uml, round(total_cnt * t_uml / 1000.0, 4), is_keg
+            return cnt, None, None, is_keg
+        if t_uml:
+            if t_pc == 1:
+                return cnt, t_uml, round(cnt * t_uml / 1000.0, 4), is_keg
+            if t_pc == cnt or (t_pc > 1 and cnt == 1):
+                return t_pc, t_uml, round(t_pc * t_uml / 1000.0, 4), is_keg
+            if cnt > t_pc and cnt % t_pc == 0:
+                return cnt, t_uml, round(cnt * t_uml / 1000.0, 4), is_keg
             return t_pc, t_uml, t_vol, is_keg
         return cnt, None, None, is_keg
 
@@ -1005,7 +1041,11 @@ def fetch_hanos_beers() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             continue
 
         label = hint_by_code[code]
-        is_af = (label == "Alcoholvrij & -arm") or detect_alcohol_free(title, [label])
+        abv = extract_abv_from_text(title)
+        # Dutch VAT law: 9% BTW applies strictly to alcohol-free beer (<=0.5% ABV);
+        # low-alcohol beers above 0.5% ABV in HANOS's "Alcoholvrij & -arm" facet are 21% BTW.
+        is_af_title = detect_alcohol_free(title, None)
+        is_af = (abv is not None and abv <= 0.5) or (abv is None and (label == "Alcoholvrij & -arm" or is_af_title))
         vat_rate = 0.09 if is_af else 0.21
         pricing = extract_hanos_pricing(price_item, vat_rate, today_nl)
         if not pricing:
@@ -1032,7 +1072,7 @@ def fetch_hanos_beers() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 "unit_ml": uml,
                 "volume_l": vol_l,
                 "size": make_pack_label(pc, uml, pu_clean),
-                "abv": extract_abv_from_text(title),
+                "abv": abv,
                 "in_stock": not non_orderable,
                 "availability": "UNAVAILABLE" if non_orderable else "AVAILABLE",
                 "price_eur": price_eur,
@@ -1174,128 +1214,144 @@ def fetch_drankdozijn_beers(max_pages: int = 20) -> tuple[list[dict[str, Any]], 
 # ---- Persistence ------------------------------------------------------------
 
 def save_beer_snapshot(conn: sqlite3.Connection, *, run_id: int, store: str, records: list[dict[str, Any]]) -> int:
+    if not records:
+        raise RuntimeError(f"Refusing empty snapshot for store '{store}'")
+
+    seen_skus = {str(rec["sku"]) for rec in records}
+    prev_active = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM beer_store_products WHERE store = ? AND active = 1",
+            (store,),
+        ).fetchone()[0]
+    )
+    if prev_active >= 20 and len(seen_skus) < prev_active * 0.5:
+        raise RuntimeError(
+            f"Refusing snapshot wipe for store '{store}': {len(seen_skus)} SKUs seen vs {prev_active} previously active (<50%)"
+        )
+
     ts = utcnow()
     obs_added = 0
-    seen_skus: set[str] = set()
 
-    for rec in records:
-        sku = str(rec["sku"])
-        seen_skus.add(sku)
-        up_json = json.dumps(rec["upcoming_bonus"], ensure_ascii=False, sort_keys=True) if rec.get("upcoming_bonus") else None
-        sub_json = json.dumps(rec.get("subcategories") or [], ensure_ascii=False)
-        raw_json = json.dumps(rec.get("_raw"), ensure_ascii=False) if rec.get("_raw") is not None else None
+    try:
+        for rec in records:
+            sku = str(rec["sku"])
+            up_json = json.dumps(rec["upcoming_bonus"], ensure_ascii=False, sort_keys=True) if rec.get("upcoming_bonus") else None
+            sub_json = json.dumps(rec.get("subcategories") or [], ensure_ascii=False)
+            raw_json = json.dumps(rec.get("_raw"), ensure_ascii=False) if rec.get("_raw") is not None else None
 
-        conn.execute(
-            """
-            INSERT INTO beer_store_products (
-                store, sku, title, brand, category, subcategories_json, style_hint,
-                is_alcohol_free, pack_count, unit_ml, volume_l, size, abv,
-                in_stock, availability, price_eur, regular_price_eur, promo_price_eur,
-                price_was_eur, eur_per_litre, is_offer, is_online_only,
-                is_multibuy, min_qualifying_qty, multibuy_desc, multibuy_effective_unit_eur,
-                discount_desc, bonus_start_date, bonus_end_date, upcoming_bonus_json,
-                ean, image_url, product_url, active, first_seen_at, last_seen_at, raw_json
-            ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?,
-                ?, ?, ?, ?,
-                ?, ?, ?, ?,
-                ?, ?, ?, ?,
-                ?, ?, ?, 1, ?, ?, ?
-            )
-            ON CONFLICT(store, sku) DO UPDATE SET
-                title = excluded.title,
-                brand = excluded.brand,
-                category = excluded.category,
-                subcategories_json = excluded.subcategories_json,
-                style_hint = excluded.style_hint,
-                is_alcohol_free = excluded.is_alcohol_free,
-                pack_count = excluded.pack_count,
-                unit_ml = COALESCE(excluded.unit_ml, beer_store_products.unit_ml),
-                volume_l = COALESCE(excluded.volume_l, beer_store_products.volume_l),
-                size = excluded.size,
-                abv = COALESCE(excluded.abv, beer_store_products.abv),
-                in_stock = excluded.in_stock,
-                availability = excluded.availability,
-                price_eur = excluded.price_eur,
-                regular_price_eur = excluded.regular_price_eur,
-                promo_price_eur = excluded.promo_price_eur,
-                price_was_eur = excluded.price_was_eur,
-                eur_per_litre = excluded.eur_per_litre,
-                is_offer = excluded.is_offer,
-                is_online_only = excluded.is_online_only,
-                is_multibuy = excluded.is_multibuy,
-                min_qualifying_qty = excluded.min_qualifying_qty,
-                multibuy_desc = excluded.multibuy_desc,
-                multibuy_effective_unit_eur = excluded.multibuy_effective_unit_eur,
-                discount_desc = excluded.discount_desc,
-                bonus_start_date = excluded.bonus_start_date,
-                bonus_end_date = excluded.bonus_end_date,
-                upcoming_bonus_json = excluded.upcoming_bonus_json,
-                ean = COALESCE(excluded.ean, beer_store_products.ean),
-                image_url = excluded.image_url,
-                product_url = excluded.product_url,
-                active = 1,
-                last_seen_at = excluded.last_seen_at,
-                raw_json = excluded.raw_json
-            """,
-            (
-                store, sku, rec["title"], rec.get("brand"), rec.get("category"), sub_json, rec.get("style_hint"),
-                1 if rec.get("is_alcohol_free") else 0, int(rec.get("pack_count") or 1), rec.get("unit_ml"), rec.get("volume_l"),
-                rec.get("size"), rec.get("abv"), 1 if rec.get("in_stock", True) else 0, rec.get("availability"),
-                rec["price_eur"], rec["regular_price_eur"], rec.get("promo_price_eur"), rec.get("price_was_eur"),
-                rec.get("eur_per_litre"), 1 if rec.get("is_offer") else 0, 1 if rec.get("is_online_only") else 0,
-                1 if rec.get("is_multibuy") else 0, int(rec.get("min_qualifying_qty") or 1), rec.get("multibuy_desc"),
-                rec.get("multibuy_effective_unit_eur"), rec.get("discount_desc"), rec.get("bonus_start_date"),
-                rec.get("bonus_end_date"), up_json, rec.get("ean"), rec.get("image_url"), rec.get("product_url"),
-                ts, ts, raw_json,
-            ),
-        )
-
-        last_obs = conn.execute(
-            """
-            SELECT in_stock, price_eur, regular_price_eur, promo_price_eur,
-                   is_offer, is_multibuy, min_qualifying_qty, multibuy_desc,
-                   multibuy_effective_unit_eur, discount_desc,
-                   bonus_start_date, bonus_end_date, upcoming_bonus_json
-            FROM beer_price_observations
-            WHERE store = ? AND sku = ?
-            ORDER BY id DESC LIMIT 1
-            """,
-            (store, sku),
-        ).fetchone()
-
-        cur_tuple = (
-            1 if rec.get("in_stock", True) else 0,
-            rec["price_eur"], rec["regular_price_eur"], rec.get("promo_price_eur"),
-            1 if rec.get("is_offer") else 0, 1 if rec.get("is_multibuy") else 0,
-            int(rec.get("min_qualifying_qty") or 1), rec.get("multibuy_desc"),
-            rec.get("multibuy_effective_unit_eur"), rec.get("discount_desc"),
-            rec.get("bonus_start_date"), rec.get("bonus_end_date"), up_json,
-        )
-        if last_obs is None or tuple(last_obs) != cur_tuple:
             conn.execute(
                 """
-                INSERT INTO beer_price_observations (
-                    run_id, store, sku, observed_at,
-                    in_stock, price_eur, regular_price_eur, promo_price_eur,
-                    is_offer, is_multibuy, min_qualifying_qty, multibuy_desc,
-                    multibuy_effective_unit_eur, discount_desc,
-                    bonus_start_date, bonus_end_date, upcoming_bonus_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO beer_store_products (
+                    store, sku, title, brand, category, subcategories_json, style_hint,
+                    is_alcohol_free, pack_count, unit_ml, volume_l, size, abv,
+                    in_stock, availability, price_eur, regular_price_eur, promo_price_eur,
+                    price_was_eur, eur_per_litre, is_offer, is_online_only,
+                    is_multibuy, min_qualifying_qty, multibuy_desc, multibuy_effective_unit_eur,
+                    discount_desc, bonus_start_date, bonus_end_date, upcoming_bonus_json,
+                    ean, image_url, product_url, active, first_seen_at, last_seen_at, raw_json
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, 1, ?, ?, ?
+                )
+                ON CONFLICT(store, sku) DO UPDATE SET
+                    title = excluded.title,
+                    brand = excluded.brand,
+                    category = excluded.category,
+                    subcategories_json = excluded.subcategories_json,
+                    style_hint = excluded.style_hint,
+                    is_alcohol_free = excluded.is_alcohol_free,
+                    pack_count = excluded.pack_count,
+                    unit_ml = COALESCE(excluded.unit_ml, beer_store_products.unit_ml),
+                    volume_l = COALESCE(excluded.volume_l, beer_store_products.volume_l),
+                    size = excluded.size,
+                    abv = COALESCE(excluded.abv, beer_store_products.abv),
+                    in_stock = excluded.in_stock,
+                    availability = excluded.availability,
+                    price_eur = excluded.price_eur,
+                    regular_price_eur = excluded.regular_price_eur,
+                    promo_price_eur = excluded.promo_price_eur,
+                    price_was_eur = excluded.price_was_eur,
+                    eur_per_litre = excluded.eur_per_litre,
+                    is_offer = excluded.is_offer,
+                    is_online_only = excluded.is_online_only,
+                    is_multibuy = excluded.is_multibuy,
+                    min_qualifying_qty = excluded.min_qualifying_qty,
+                    multibuy_desc = excluded.multibuy_desc,
+                    multibuy_effective_unit_eur = excluded.multibuy_effective_unit_eur,
+                    discount_desc = excluded.discount_desc,
+                    bonus_start_date = excluded.bonus_start_date,
+                    bonus_end_date = excluded.bonus_end_date,
+                    upcoming_bonus_json = excluded.upcoming_bonus_json,
+                    ean = COALESCE(excluded.ean, beer_store_products.ean),
+                    image_url = excluded.image_url,
+                    product_url = excluded.product_url,
+                    active = 1,
+                    last_seen_at = excluded.last_seen_at,
+                    raw_json = excluded.raw_json
                 """,
-                (run_id, store, sku, ts, *cur_tuple),
+                (
+                    store, sku, rec["title"], rec.get("brand"), rec.get("category"), sub_json, rec.get("style_hint"),
+                    1 if rec.get("is_alcohol_free") else 0, int(rec.get("pack_count") or 1), rec.get("unit_ml"), rec.get("volume_l"),
+                    rec.get("size"), rec.get("abv"), 1 if rec.get("in_stock", True) else 0, rec.get("availability"),
+                    rec["price_eur"], rec["regular_price_eur"], rec.get("promo_price_eur"), rec.get("price_was_eur"),
+                    rec.get("eur_per_litre"), 1 if rec.get("is_offer") else 0, 1 if rec.get("is_online_only") else 0,
+                    1 if rec.get("is_multibuy") else 0, int(rec.get("min_qualifying_qty") or 1), rec.get("multibuy_desc"),
+                    rec.get("multibuy_effective_unit_eur"), rec.get("discount_desc"), rec.get("bonus_start_date"),
+                    rec.get("bonus_end_date"), up_json, rec.get("ean"), rec.get("image_url"), rec.get("product_url"),
+                    ts, ts, raw_json,
+                ),
             )
-            obs_added += 1
 
-    if seen_skus:
+            last_obs = conn.execute(
+                """
+                SELECT in_stock, price_eur, regular_price_eur, promo_price_eur,
+                       is_offer, is_multibuy, min_qualifying_qty, multibuy_desc,
+                       multibuy_effective_unit_eur, discount_desc,
+                       bonus_start_date, bonus_end_date, upcoming_bonus_json
+                FROM beer_price_observations
+                WHERE store = ? AND sku = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (store, sku),
+            ).fetchone()
+
+            cur_tuple = (
+                1 if rec.get("in_stock", True) else 0,
+                rec["price_eur"], rec["regular_price_eur"], rec.get("promo_price_eur"),
+                1 if rec.get("is_offer") else 0, 1 if rec.get("is_multibuy") else 0,
+                int(rec.get("min_qualifying_qty") or 1), rec.get("multibuy_desc"),
+                rec.get("multibuy_effective_unit_eur"), rec.get("discount_desc"),
+                rec.get("bonus_start_date"), rec.get("bonus_end_date"), up_json,
+            )
+            if last_obs is None or tuple(last_obs) != cur_tuple:
+                conn.execute(
+                    """
+                    INSERT INTO beer_price_observations (
+                        run_id, store, sku, observed_at,
+                        in_stock, price_eur, regular_price_eur, promo_price_eur,
+                        is_offer, is_multibuy, min_qualifying_qty, multibuy_desc,
+                        multibuy_effective_unit_eur, discount_desc,
+                        bonus_start_date, bonus_end_date, upcoming_bonus_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (run_id, store, sku, ts, *cur_tuple),
+                )
+                obs_added += 1
+
         placeholders = ",".join("?" for _ in seen_skus)
         conn.execute(
             f"UPDATE beer_store_products SET active = 0 WHERE store = ? AND sku NOT IN ({placeholders})",
             (store, *sorted(seen_skus)),
         )
-    conn.commit()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return obs_added
 
 
