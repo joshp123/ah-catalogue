@@ -136,14 +136,14 @@ test("Enforces promo end dates (bonus_end_date and upcoming_bonus.end_date)", ()
   assert.equal(afterNext.is_next_week_preview, false);
 });
 
-test("Bonus (next week) applies the same top-picks 0.15★ value band rule (no 3.3★ dump)", () => {
+test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1★ deals while excluding 3.3★ junk and non-drops)", () => {
   const frontierWinner = makeWine({
     sku: "dirk:1",
     store: "dirk",
     vivino_wine_id: 101,
     price_eur: 5.99,
     regular_price_eur: 5.99,
-    rating: 4.2,
+    rating: 4.3,
   });
   const weakNextWeek = makeWine({
     sku: 201,
@@ -154,35 +154,87 @@ test("Bonus (next week) applies the same top-picks 0.15★ value band rule (no 3
     regular_price_eur: 7.49,
     rating: 3.3,
     upcoming_bonus: {
+      price_eur: 5.49,
+      start_date: "2026-11-30",
+      end_date: "2026-12-06",
+    },
+  });
+  const midNextWeek = makeWine({
+    sku: 202,
+    ah_sku: 202,
+    store: "ah",
+    vivino_wine_id: 203,
+    price_eur: 8.49,
+    regular_price_eur: 8.49,
+    rating: 3.7,
+    upcoming_bonus: {
       price_eur: 5.99,
       start_date: "2026-11-30",
       end_date: "2026-12-06",
     },
   });
   const strongNextWeek = makeWine({
-    sku: 202,
-    ah_sku: 202,
+    sku: 203,
+    ah_sku: 203,
     store: "ah",
-    vivino_wine_id: 203,
-    price_eur: 9.99,
-    regular_price_eur: 9.99,
-    rating: 4.2,
+    vivino_wine_id: 204,
+    price_eur: 10.99,
+    regular_price_eur: 10.99,
+    rating: 4.1,
     upcoming_bonus: {
-      price_eur: 6.49,
+      price_eur: 7.99,
+      start_date: "2026-11-30",
+      end_date: "2026-12-06",
+    },
+  });
+  const dominatedNextWeek = makeWine({
+    sku: 204,
+    ah_sku: 204,
+    store: "ah",
+    vivino_wine_id: 205,
+    price_eur: 12.99,
+    regular_price_eur: 12.99,
+    rating: 3.6,
+    upcoming_bonus: {
+      price_eur: 9.99,
+      start_date: "2026-11-30",
+      end_date: "2026-12-06",
+    },
+  });
+  const nonDropNextWeek = makeWine({
+    sku: "aldi:nd",
+    store: "aldi",
+    vivino_wine_id: 206,
+    price_eur: 6.99,
+    regular_price_eur: 6.99,
+    rating: 4.0,
+    upcoming_bonus: {
+      price_eur: 6.99,
       start_date: "2026-11-30",
       end_date: "2026-12-06",
     },
   });
 
-  let st = makeStateWithWines([frontierWinner, weakNextWeek, strongNextWeek]);
+  let st = makeStateWithWines([
+    frontierWinner,
+    weakNextWeek,
+    midNextWeek,
+    strongNextWeek,
+    dominatedNextWeek,
+    nonDropNextWeek,
+  ]);
   st = reduce(st, { type: "SET_PRICE_PRESET", presetId: "all" });
   st = reduce(st, { type: "SET_BONUS_MODE", bonusMode: "next_week" });
 
   const vm = computeViewModel(st, "2026-11-28");
   const skus = vm.tableRows.map((r) => r.sku);
-  assert.deepEqual(skus, [202]);
-  assert.equal(vm.listedKeys.has("201"), false);
-  assert.equal(vm.listedKeys.has("202"), true);
+  assert.deepEqual(skus, [203, 202]);
+  assert.equal(vm.listedKeys.has("201"), false, "3.3★ below 3.5★ floor is excluded");
+  assert.equal(vm.listedKeys.has("204"), false, "3.6★ dominated by 4.1★ cheaper deal is excluded");
+  assert.equal(vm.listedKeys.has("aldi:nd"), false, "non-drop upcoming_bonus is excluded");
+  assert.equal(vm.listedKeys.has("dirk:1"), false, "non-deal regular bottle stays out of table & band");
+  assert.equal(vm.bandPoints.some((p) => p.sku === "dirk:1"), false);
+  assert.equal(vm.dealCounts.next_week, 4, "non-drop upcoming_bonus excluded from dealCounts.next_week");
 });
 
 test("Rating floor (>= 3.5★): a 2.6★ cheapest bottle is never marked a top pick", () => {

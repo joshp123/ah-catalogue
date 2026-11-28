@@ -253,15 +253,23 @@ def main() -> None:
         promo_label = c.get("promo_english") or raw.get("discount_desc") or raw.get("multibuy_desc")
         upcoming_bonus = raw.get("upcoming_bonus")
 
+        promo_elig = (raw.get("promo_eligibility") or "").upper()
+        is_card_only = promo_elig in ("GALL_CARD", "CARD_ONLY")
+        is_online_only = promo_elig == "ONLINE_ONLY"
+
         # Separate next-week ("vanaf maandag") AH promos from today's shelf price
         if bonus_start and str(bonus_start) > today_nl:
-            if reg and reg > price and not is_multibuy:
-                upcoming_bonus = {
+            if reg and reg > price and not is_multibuy and not is_card_only:
+                ub_obj: dict[str, Any] = {
                     "price_eur": price,
                     "start_date": str(bonus_start),
                     "end_date": str(bonus_end) if bonus_end else None,
                     "discount_desc": promo_label,
                 }
+                if is_online_only:
+                    ub_obj["online_only"] = True
+                upcoming_bonus = ub_obj
+            if reg and reg > price:
                 price = reg
                 reg = None
             is_offer = False
@@ -351,7 +359,7 @@ def main() -> None:
         else:
             raw_rows.append(row)
 
-    # Deduplicate gall_ah into gall.nl rows, attaching ah_sku and keeping lower active price
+    # Deduplicate gall_ah into gall.nl rows, attaching ah_sku and keeping lower active/upcoming price
     merged_gall_vids = set()
     for row in raw_rows:
         if row["store"] == "gall" and row.get("vivino_wine_id"):
@@ -369,6 +377,13 @@ def main() -> None:
                         row["is_offer"] = True
                     if gah.get("discount_desc"):
                         row["discount_desc"] = gah["discount_desc"]
+                gah_ub = gah.get("upcoming_bonus")
+                if gah_ub and gah_ub.get("price_eur") is not None:
+                    row_reg = row.get("price_was_eur") if (row.get("price_was_eur") or 0) > row["price_eur"] else row["price_eur"]
+                    if gah_ub["price_eur"] < row_reg - 0.001:
+                        cur_ub = row.get("upcoming_bonus")
+                        if not cur_ub or gah_ub["price_eur"] < cur_ub.get("price_eur", float("inf")):
+                            row["upcoming_bonus"] = gah_ub
                 if not row.get("image_url") and gah.get("image_url"):
                     row["image_url"] = gah["image_url"]
                 merged_gall_vids.add(k)

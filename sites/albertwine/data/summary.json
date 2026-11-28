@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T20:49:31Z",
+  "generated_at": "2026-11-28T22:02:19Z",
   "total_active_skus": 23127,
   "total_matched_eligible": 17425,
   "total_distinct_rated": 12563,
@@ -26,34 +26,12 @@
     "wijnvoordeel": 208
   },
   "supermarket_type_totals": {
-    "red": 1455,
     "sparkling": 288,
     "rose": 217,
-    "white": 1013
+    "white": 1013,
+    "red": 1455
   },
   "store_eligible_counts": {
-    "red": {
-      "ah": 155,
-      "aldi": 46,
-      "bovino": 3701,
-      "colaris": 770,
-      "dekamarkt": 47,
-      "dirckiii": 57,
-      "dirk": 22,
-      "gall": 909,
-      "hanos": 1465,
-      "hoogvliet": 51,
-      "jumbo": 108,
-      "lidl": 55,
-      "mitra": 124,
-      "okhuysen": 655,
-      "picnic": 69,
-      "plus": 84,
-      "valkwijn": 677,
-      "vomar": 28,
-      "wijnbeurs": 86,
-      "wijnvoordeel": 67
-    },
     "sparkling": {
       "ah": 37,
       "aldi": 9,
@@ -119,20 +97,31 @@
       "vomar": 35,
       "wijnbeurs": 56,
       "wijnvoordeel": 33
+    },
+    "red": {
+      "ah": 155,
+      "aldi": 46,
+      "bovino": 3701,
+      "colaris": 770,
+      "dekamarkt": 47,
+      "dirckiii": 57,
+      "dirk": 22,
+      "gall": 909,
+      "hanos": 1465,
+      "hoogvliet": 51,
+      "jumbo": 108,
+      "lidl": 55,
+      "mitra": 124,
+      "okhuysen": 655,
+      "picnic": 69,
+      "plus": 84,
+      "valkwijn": 677,
+      "vomar": 28,
+      "wijnbeurs": 86,
+      "wijnvoordeel": 67
     }
   },
   "extra_store_counts": {
-    "red": {
-      "bovino": 3701,
-      "colaris": 770,
-      "dirckiii": 57,
-      "hanos": 1465,
-      "mitra": 124,
-      "okhuysen": 655,
-      "valkwijn": 677,
-      "wijnbeurs": 86,
-      "wijnvoordeel": 67
-    },
     "sparkling": {
       "bovino": 593,
       "colaris": 19,
@@ -165,6 +154,17 @@
       "valkwijn": 513,
       "wijnbeurs": 56,
       "wijnvoordeel": 33
+    },
+    "red": {
+      "bovino": 3701,
+      "colaris": 770,
+      "dirckiii": 57,
+      "hanos": 1465,
+      "mitra": 124,
+      "okhuysen": 655,
+      "valkwijn": 677,
+      "wijnbeurs": 86,
+      "wijnvoordeel": 67
     }
   },
   "frontier_skus": 384,

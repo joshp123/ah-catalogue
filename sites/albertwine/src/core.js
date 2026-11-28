@@ -689,6 +689,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
   // Filter BEFORE grouping for Bonus modes so a promoted offer at one store is never
   // discarded just because another store had a cheaper non-promoted regular price.
   let universe = landscapeUniverse;
+  let dedupedNextWeekDeals = [];
   if (bonusMode === "this_week" || bonusMode === "next_week") {
     const rawMatchingDeals = storeScoped.filter(
       (w) =>
@@ -697,6 +698,14 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
         matchesBonus(w, bonusMode)
     );
     const dedupedDeals = deduplicateByVivino(rawMatchingDeals);
+    if (bonusMode === "next_week") {
+      dedupedNextWeekDeals = [...dedupedDeals].sort(
+        (a, b) =>
+          a.price_eur - b.price_eur ||
+          b.rating - a.rating ||
+          (b.ratings_count || 0) - (a.ratings_count || 0)
+      );
+    }
     const dealByGroupKey = new Map();
     const dealPassthrough = [];
     for (const d of dedupedDeals) {
@@ -731,7 +740,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
     universe = merged;
   }
 
-  // Re-evaluate frontier if a next_week or promoted offer beats the landscape frontier at its lower price
+  // Re-evaluate market frontier when promoted offers enter the universe
   if (bonusMode !== "all") {
     frontier.length = 0;
     let rBest = -Infinity;
@@ -743,6 +752,42 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
       }
     }
   }
+
+  // In next_week mode, evaluate top-pick Bonus deals against the next-week deals frontier
+  // (still enforcing MIN_TOP_PICK_RATING = 3.5★ and BAND_EPS = 0.15★) so strong next-week
+  // deals surface even when non-bonus everyday bottles at other shops sit higher, while
+  // keeping marketFrontierAt available for honest gap reporting on background bottles.
+  const marketFrontierAt = (p) => {
+    let best = 0;
+    for (const f of frontier) {
+      if (f.price_eur <= p) best = f.rating;
+      else break;
+    }
+    return best;
+  };
+
+  let activeFrontier = frontier;
+  if (bonusMode === "next_week") {
+    const dealsFrontier = [];
+    let dBest = -Infinity;
+    for (const w of dedupedNextWeekDeals) {
+      if (w.rating < MIN_TOP_PICK_RATING) continue;
+      if (w.rating > dBest) {
+        dealsFrontier.push(w);
+        dBest = w.rating;
+      }
+    }
+    activeFrontier = dealsFrontier;
+  }
+
+  const activeFrontierAt = (p) => {
+    let best = 0;
+    for (const f of activeFrontier) {
+      if (f.price_eur <= p) best = f.rating;
+      else break;
+    }
+    return best;
+  };
 
   const trueMaxPrice = universe.length
     ? Math.max(40, Math.ceil(universe[universe.length - 1].price_eur * 1.08))
@@ -786,7 +831,14 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
     (w) => w.wine_type === state.wineType && activeStyleDef.match(w) && w.has_this_week_deal
   );
   const rawNextWeek = storeScoped.filter(
-    (w) => w.wine_type === state.wineType && activeStyleDef.match(w) && Boolean(w.upcoming_bonus)
+    (w) =>
+      w.wine_type === state.wineType &&
+      activeStyleDef.match(w) &&
+      Boolean(
+        w.upcoming_bonus &&
+          w.regular_price_eur != null &&
+          w.upcoming_bonus.price_eur < w.regular_price_eur - 0.001
+      )
   );
   let nextWeekStartDate = null;
   for (const w of rawNextWeek) {
@@ -802,9 +854,15 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
 
   const stackSeen = new Map();
   const points = universe.map((w) => {
-    const top = frontierAt(w.price_eur);
+    const dealMatch = matchesBonus(w, bonusMode);
+    const isNextWeekNonDeal = bonusMode === "next_week" && !dealMatch;
+    const top = isNextWeekNonDeal ? marketFrontierAt(w.price_eur) : activeFrontierAt(w.price_eur);
     const gap = +(Math.max(0, top - w.rating)).toFixed(2);
-    const inBand = w.rating >= MIN_TOP_PICK_RATING && top > 0 && gap <= BAND_EPS + 1e-9;
+    const inBand =
+      !isNextWeekNonDeal &&
+      w.rating >= MIN_TOP_PICK_RATING &&
+      top > 0 &&
+      gap <= BAND_EPS + 1e-9;
 
     // Budget classification uses the exact same 750 ml-normalized price plotted on the X-axis,
     // so no bottle plotted inside [min, max] is ever drawn as an "Outside budget" hollow ring.
@@ -812,8 +870,6 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
       (isUnboundedMin || w.price_eur >= effMin - 1e-9) &&
       (isUnboundedMax || w.price_eur <= effMax + 1e-9);
 
-    const dealMatch = matchesBonus(w, bonusMode);
-    // Identical top-picks value band rule across All, Bonus (this week), AND Bonus (next week)
     const inSelection = inBand && inPriceWindow && dealMatch;
 
     const bucketKey = `${Math.round(w.price_eur * 4)}_${w.rating.toFixed(1)}`;
@@ -878,8 +934,8 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
     styleCounts,
     activeStyleDef,
     universe: points,
-    frontier,
-    frontierAt,
+    frontier: activeFrontier,
+    frontierAt: activeFrontierAt,
     bandPoints,
     listedKeys,
     inBandKeys,

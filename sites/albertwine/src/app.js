@@ -935,12 +935,24 @@ function renderTableAndMobile(vm) {
     empty.hidden = false;
     const rangeTxt = formatPriceRange(vm);
     const resetBtn = $("reset-range-btn");
+    resetBtn.dataset.action = "reset_all";
     if (appState.bonusMode === "this_week") {
       $("empty-msg").textContent = `No Bonus top picks this week (${rangeTxt}).`;
       resetBtn.textContent = "Show all prices";
+      resetBtn.dataset.action = "all_prices";
     } else if (appState.bonusMode === "next_week") {
-      $("empty-msg").textContent = `No next-week Bonus top picks (${rangeTxt}) at your selected shops.`;
-      resetBtn.textContent = "Show this week's wines";
+      if (vm.bandPoints.length > 0 && !(vm.isUnboundedMin && vm.isUnboundedMax)) {
+        const n = vm.bandPoints.length;
+        const lowest = vm.bandPoints.reduce((m, p) => (p.price_eur < m ? p.price_eur : m), Infinity);
+        const startHint = Number.isFinite(lowest) ? ` starting at €${lowest.toFixed(2)}` : "";
+        $("empty-msg").textContent =
+          `No next-week Bonus top picks (${rangeTxt}). ${n} ${n === 1 ? "pick is" : "picks are"} available at other prices${startHint}.`;
+        resetBtn.textContent = "Show all prices";
+        resetBtn.dataset.action = "all_prices";
+      } else {
+        $("empty-msg").textContent = `No next-week Bonus top picks (${rangeTxt}) at your selected shops.`;
+        resetBtn.textContent = "Show this week's wines";
+      }
     } else if (vm.dominatedBy) {
       $("empty-msg").textContent =
         `No bottle (${rangeTxt}) beats ${vm.dominatedBy.title} (${formatStore(vm.dominatedBy)}, ${vm.dominatedBy.rating.toFixed(1)}★ at €${vm.dominatedBy.price_eur.toFixed(2)}).`;
@@ -1588,7 +1600,11 @@ function wireEvents() {
   }
 
   $("reset-range-btn").addEventListener("click", () => {
-    dispatch({ type: "RESET_PRICE_AND_BONUS" });
+    if ($("reset-range-btn").dataset.action === "all_prices") {
+      dispatch({ type: "SET_PRICE_PRESET", presetId: "all" });
+    } else {
+      dispatch({ type: "RESET_PRICE_AND_BONUS" });
+    }
   });
 
   // Desktop search
