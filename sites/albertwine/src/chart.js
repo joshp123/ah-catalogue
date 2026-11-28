@@ -513,8 +513,8 @@ export function createBandChart({
     const W = containerWidth;
     const H = isMobile ? 204 : 270;
     const pad = isMobile
-      ? { top: 12, right: 16, bottom: 30, left: 56 }
-      : { top: 14, right: 22, bottom: 32, left: 62 };
+      ? { top: 8, right: 8, bottom: 28, left: 38 }
+      : { top: 12, right: 18, bottom: 32, left: 54 };
     const sliderGap = 12;
 
     const minP = vm.axisMinPrice;
@@ -608,6 +608,9 @@ export function createBandChart({
       yTicks.push(Math.round(r * 10) / 10);
     }
 
+    const yTickFont = isMobile ? Math.max(9.5, tokens.textXs - 2) : tokens.textXs;
+    const yTickOffset = isMobile ? 4 : 7;
+
     for (const r of yTicks) {
       const y = yOf(r);
       const isBottomClamped = vm.axisMinClamped && Math.abs(r - minR) < 1e-6;
@@ -627,11 +630,11 @@ export function createBandChart({
         el(
           "text",
           {
-            x: pad.left - 7,
-            y: y + 4,
+            x: pad.left - yTickOffset,
+            y: y + (isMobile ? 3.5 : 4),
             fill: tokens.axisText,
             "font-family": tokens.fontSans,
-            "font-size": tokens.textXs,
+            "font-size": yTickFont,
             "text-anchor": "end",
             "pointer-events": "none",
           },
@@ -640,7 +643,7 @@ export function createBandChart({
       );
     }
 
-    const yLabelX = isMobile ? 11 : 13;
+    const yLabelX = isMobile ? 6 : 11;
     const yLabelY = (pad.top + plotBottomY) / 2;
     svg.appendChild(
       el(
@@ -651,7 +654,7 @@ export function createBandChart({
           transform: `rotate(-90, ${yLabelX}, ${yLabelY})`,
           fill: tokens.axisText,
           "font-family": tokens.fontSans,
-          "font-size": tokens.textXs,
+          "font-size": yTickFont,
           "font-weight": 600,
           "text-anchor": "middle",
           "dominant-baseline": "central",
