@@ -1,22 +1,27 @@
 /**
- * Interactive log-price SVG band chart with smooth in-place dragging & plot brushing,
- * diagonal-hatched 0.15★ value band, store-coloured dots when comparing multiple
- * supermarkets, bonus rings/highlights, and two-way hover/click sync with the table.
+ * Interactive log-price SVG band chart with smooth in-place dragging & plot brushing.
+ *
+ * Uses one consistent, legend-matched 4-mark visual language at every store count:
+ * - Solid wine colour: top-value pick in selected price range (listed below)
+ * - Solid orange: on offer in selected price range
+ * - Hollow wine ring: top-value pick outside selected price range
+ * - Muted grey: lower rated for the price
+ * - Dashed dark ring: searched bottle
  */
 
 import {
-  BAND_EPS,
-  LOG_MAX_PRICE,
   LOG_MIN_PRICE,
+  BAND_EPS,
   formatReviewsShort,
   formatStoreShort,
   getStoreMeta,
   getWineTypeMeta,
 } from "./core.js";
+import { escapeHtml } from "./state.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FONT_SANS = '"Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
-const BONUS_COLOR = "#ff7900";
+const OFFER_COLOR = "#ff7900";
 const CARD_BG = "#f6efe2";
 const HANDLE_COLOR = "#2b0610";
 const BELOW_COLOR = "#c2b3b7";
@@ -40,7 +45,11 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     return `€${priceVal % 1 === 0 ? priceVal : priceVal.toFixed(1)}`;
   }
 
-  function applyWindowAndDots(state) {
+  function hideTooltip() {
+    tooltip.hidden = true;
+  }
+
+  function applyWindowAndDots(state, vm) {
     if (!ctx) return;
     const {
       minP,
@@ -58,8 +67,10 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       isMobile,
     } = ctx;
 
-    const minClamped = Math.max(minP, Math.min(maxP - 1, state.minPrice));
-    const maxClamped = Math.max(minClamped + 1, Math.min(maxP, state.maxPrice));
+    const rawMin = state.priceRange.min == null ? minP : state.priceRange.min;
+    const rawMax = state.priceRange.max == null ? maxP : state.priceRange.max;
+    const minClamped = Math.max(minP, Math.min(maxP - 1, rawMin));
+    const maxClamped = Math.max(minClamped + 1, Math.min(maxP, rawMax));
     const wx1 = xOf(minClamped);
     const wx2 = xOf(maxClamped);
 
@@ -76,44 +87,60 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
 
     handleMin.hit.setAttribute("cx", wx1.toFixed(1));
     handleMin.rect.setAttribute("x", (wx1 - 5).toFixed(1));
-    const showMinLbl = minClamped > minP + 0.1;
+    const showMinLbl = state.priceRange.min != null && minClamped > minP + 0.1;
     handleMin.label.textContent = showMinLbl ? formatHandleLabel(minClamped) : "";
-    handleMin.label.setAttribute("x", wx1.toFixed(1));
 
     handleMax.hit.setAttribute("cx", wx2.toFixed(1));
     handleMax.rect.setAttribute("x", (wx2 - 5).toFixed(1));
-    const showMaxLbl = maxClamped < maxP - 0.5;
+    const showMaxLbl = state.priceRange.max != null && maxClamped < maxP - 0.5;
     handleMax.label.textContent = showMaxLbl ? formatHandleLabel(maxClamped) : "";
-    handleMax.label.setAttribute("x", wx2.toFixed(1));
 
+    const isCloseHandles = showMinLbl && showMaxLbl && wx2 - wx1 < 44;
+    if (isCloseHandles) {
+      handleMin.label.setAttribute("text-anchor", "end");
+      handleMin.label.setAttribute("x", (wx1 - 5).toFixed(1));
+      handleMax.label.setAttribute("text-anchor", "start");
+      handleMax.label.setAttribute("x", (wx2 + 5).toFixed(1));
+    } else {
+      handleMin.label.setAttribute("text-anchor", "middle");
+      handleMin.label.setAttribute("x", wx1.toFixed(1));
+      handleMax.label.setAttribute("text-anchor", "middle");
+      handleMax.label.setAttribute("x", wx2.toFixed(1));
+    }
+
+    const tickClearLeft = isCloseHandles ? 40 : 24;
+    const tickClearRight = isCloseHandles ? 40 : 24;
     for (const tk of tickNodes) {
-      const nearMin = showMinLbl && Math.abs(tk.x - wx1) < 22;
-      const nearMax = showMaxLbl && Math.abs(tk.x - wx2) < 22;
+      const nearMin = showMinLbl && (isCloseHandles ? (tk.x <= wx1 + 6 && tk.x >= wx1 - tickClearLeft) : Math.abs(tk.x - wx1) < tickClearLeft);
+      const nearMax = showMaxLbl && (isCloseHandles ? (tk.x >= wx2 - 6 && tk.x <= wx2 + tickClearRight) : Math.abs(tk.x - wx2) < tickClearRight);
       tk.textNode.setAttribute("opacity", nearMin || nearMax ? "0" : "1");
     }
 
-    const bonusMode = state.bonusMode || "all";
-    const multiStore = state.stores && state.stores.size > 1;
-    const isUnboundedMax = state.maxPrice >= maxP - 0.5 || state.maxPrice >= LOG_MAX_PRICE - 0.5;
+    const dealView = state.dealView || "all";
+    const isUnboundedMin = state.priceRange.min == null;
+    const isUnboundedMax = state.priceRange.max == null || rawMax >= maxP - 0.5;
 
     for (const entry of dotEntries) {
       const { circle, w } = entry;
-      const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && (isUnboundedMax || w.price_eur <= state.maxPrice + 1e-9);
-      const matchesBonus =
-        bonusMode === "all"
+      const upperBudgetPrice = Math.max(w.price_eur, w.checkout_price_eur ?? w.price_eur);
+      const inPriceWindow =
+        (isUnboundedMin || w.price_eur >= rawMin - 1e-9) &&
+        (isUnboundedMax || upperBudgetPrice <= rawMax + 1e-9);
+      const matchesDeal =
+        dealView === "all"
           ? true
-          : bonusMode === "this_week"
+          : dealView === "on_offer"
             ? w.has_this_week_deal
             : w.is_next_week_preview;
-      const inSelection = bonusMode === "next_week"
-        ? matchesBonus && inPriceWindow
-        : w.inBand && inPriceWindow && matchesBonus;
+      const inSelection =
+        dealView === "next_week"
+          ? matchesDeal && inPriceWindow
+          : w.inBand && inPriceWindow && matchesDeal;
 
       const skuStr = String(w.sku);
-      const isSelected = String(state.selectedSku) === skuStr || String(state.pinnedSku) === skuStr;
-      const isHovered = String(state.hoveredSku) === skuStr;
-      const isBonus = Boolean(w.price_was_eur || w.is_next_week_preview || w.is_multibuy);
-      const storeColor = multiStore ? getStoreMeta(w.store).color : wineColor;
+      const isSelected = state.drawerSku === skuStr || state.searchedSku === skuStr;
+      const isHovered = state.hoveredSku === skuStr;
+      const isOffer = Boolean(w.price_was_eur || w.is_multibuy);
 
       let r = isMobile ? 2.8 : 3.1;
       let fill = BELOW_COLOR;
@@ -122,17 +149,25 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       let opacity = 0.82;
 
       if (inSelection) {
-        r = isBonus ? (isMobile ? 4.8 : 5.5) : isMobile ? 4.4 : 5.0;
-        fill = !multiStore && isBonus ? BONUS_COLOR : storeColor;
-        stroke = multiStore && isBonus ? BONUS_COLOR : CARD_BG;
-        strokeW = multiStore && isBonus ? 2.0 : 1.5;
-        opacity = 1;
+        if (dealView === "next_week" || w.is_next_week_preview) {
+          r = isMobile ? 4.8 : 5.4;
+          fill = HANDLE_COLOR;
+          stroke = OFFER_COLOR;
+          strokeW = 1.8;
+          opacity = 1;
+        } else {
+          r = isOffer ? (isMobile ? 4.8 : 5.4) : isMobile ? 4.3 : 4.9;
+          fill = isOffer ? OFFER_COLOR : wineColor;
+          stroke = CARD_BG;
+          strokeW = 1.5;
+          opacity = 1;
+        }
       } else if (w.inBand) {
-        r = isMobile ? 3.6 : 4.1;
+        r = isMobile ? 3.5 : 4.0;
         fill = CARD_BG;
-        stroke = storeColor;
+        stroke = wineColor;
         strokeW = 1.5;
-        opacity = 0.9;
+        opacity = 0.88;
       }
 
       if (isHovered || isSelected) {
@@ -149,10 +184,11 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       circle.setAttribute("opacity", String(opacity));
       circle.dataset.inSelection = String(inSelection);
       entry.inSelection = inSelection;
+      entry.inPriceWindow = inPriceWindow;
     }
 
     if (ctx.pinRing) {
-      const target = state.pinnedSku ? ctx.dotMap.get(String(state.pinnedSku)) : null;
+      const target = state.searchedSku ? ctx.dotMap.get(String(state.searchedSku)) : null;
       if (target) {
         ctx.pinRing.setAttribute("cx", target.cx.toFixed(1));
         ctx.pinRing.setAttribute("cy", target.cy.toFixed(1));
@@ -161,6 +197,9 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
         ctx.pinRing.setAttribute("opacity", "0");
       }
     }
+
+    ctx.currentState = state;
+    if (vm) ctx.currentVm = vm;
   }
 
   function renderFull(vm, state) {
@@ -173,7 +212,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       : { top: 22, right: 20, bottom: 40, left: 40 };
 
     const minP = LOG_MIN_PRICE;
-    const maxP = vm.maxUniversePrice || LOG_MAX_PRICE;
+    const maxP = vm.maxUniversePrice || 100;
     const minR = 2.9;
     const peakR = vm.universe.reduce((m, w) => Math.max(m, w.rating || 0), 4.4);
     const maxR = peakR > 4.4 ? 4.7 : 4.4;
@@ -301,9 +340,9 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       )
     );
 
-    const allTicks = [3, 5, 8, 10, 15, 25, 40, 65, 100, 150, 250].filter((p) => p <= maxP * 0.98);
+    const allTicks = [3, 5, 8, 10, 15, 25, 40, 65, 100, 150, 250, 500, 1000].filter((p) => p <= maxP * 0.98);
     const xTicks = isMobile
-      ? allTicks.filter((p) => [3, 5, 10, 15, 25, 40, 65, 100, 150, 250].includes(p))
+      ? allTicks.filter((p) => [3, 5, 10, 25, 65, 150, 500, 1000].includes(p))
       : allTicks;
     svg.appendChild(
       el("line", {
@@ -431,29 +470,34 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     const dotY = (w) => Math.max(pad.top + 4, Math.min(H - pad.bottom - 4, yOf(w.rating)));
 
     const showTooltip = (entry) => {
-      const { w, cx, cy, inSelection } = entry;
+      const { w, cx, cy, inSelection, inPriceWindow } = entry;
+      const dealView = ctx?.currentState?.dealView || "all";
       const otherTxt =
         w.otherStores && w.otherStores.length
-          ? ` · Also ${w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")}`
+          ? ` · also at ${w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")}`
           : "";
       let status = inSelection
         ? w.is_next_week_preview
-          ? `Next week's bonus (was €${w.price_was_eur.toFixed(2)})`
+          ? `Next week's offer (regular €${w.price_was_eur.toFixed(2)})`
           : w.price_was_eur
-            ? `Bonus deal (was €${w.price_was_eur.toFixed(2)})`
+            ? `On offer (was €${w.price_was_eur.toFixed(2)})`
             : w.multibuy_desc
               ? `Multi-buy: ${w.multibuy_desc}`
-              : "In best-value band"
+              : "Top pick for this price"
         : w.inBand
-          ? "In best-value band (outside range)"
-          : `${w.gap.toFixed(1)}★ below best at this price (${w.frontierRating.toFixed(1)}★)`;
+          ? !inPriceWindow
+            ? "Top pick (outside your price filter)"
+            : dealView === "on_offer"
+              ? "Top pick (regular price, not on offer)"
+              : "Top pick (no next-week offer)"
+          : `${w.gap.toFixed(1)}★ below best wine at this price (${w.frontierRating.toFixed(1)}★)`;
       const priceStr = w.is_non_standard_size
-        ? `€${w.price_eur.toFixed(2)}/75cl (€${w.checkout_price_eur.toFixed(2)} · ${w.size_badge})`
+        ? `€${w.price_eur.toFixed(2)} per 750 ml (€${w.checkout_price_eur.toFixed(2)} for ${w.size_badge})`
         : `€${w.price_eur.toFixed(2)}`;
       tooltip.innerHTML = `
-        <div class="tt-title">${w.title}</div>
-        <div class="tt-meta">${formatStoreShort(w)} · ${priceStr} · ${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)})${otherTxt}</div>
-        <div class="tt-meta">${status}</div>
+        <div class="tt-title">${escapeHtml(w.title)}</div>
+        <div class="tt-meta">${escapeHtml(formatStoreShort(w))} · ${escapeHtml(priceStr)} · ${w.rating.toFixed(1)}★ (${escapeHtml(formatReviewsShort(w.ratings_count))})${escapeHtml(otherTxt)}</div>
+        <div class="tt-meta">${escapeHtml(status)}</div>
       `;
       tooltip.hidden = false;
       const left = Math.min(W - 255, Math.max(8, cx + 12));
@@ -480,7 +524,8 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
         "data-sku": String(w.sku),
       });
       const entry = { circle, cx, cy, w, inSelection: false };
-      circle.addEventListener("pointerenter", () => {
+      circle.addEventListener("pointerenter", (e) => {
+        if (e.pointerType === "touch") return;
         showTooltip(entry);
         onHoverSku(w.sku);
       });
@@ -490,6 +535,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       });
       circle.addEventListener("click", (e) => {
         e.stopPropagation();
+        tooltip.hidden = true;
         onSelectSku(w.sku);
       });
       svg.appendChild(circle);
@@ -556,15 +602,17 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
         const onMove = (mEv) => {
           const xLocal = ((mEv.clientX - svgRect.left) / svgRect.width) * W;
           const nextP = pOfX(xLocal);
+          const curMin = ctx.currentState.priceRange.min == null ? minP : ctx.currentState.priceRange.min;
+          const curMax = ctx.currentState.priceRange.max == null ? maxP : ctx.currentState.priceRange.max;
           if (which === "min") {
-            const clamped = Math.max(minP, Math.min(nextP, Math.max(minP, ctx.currentState.maxPrice - 1)));
-            if (clamped !== ctx.currentState.minPrice) {
-              onWindowLive(clamped, ctx.currentState.maxPrice);
+            const clamped = Math.max(minP, Math.min(nextP, Math.max(minP, curMax - 1)));
+            if (clamped !== curMin) {
+              onWindowLive(clamped <= minP + 0.1 ? null : clamped, ctx.currentState.priceRange.max);
             }
           } else {
-            const clamped = Math.min(maxP, Math.max(nextP, Math.min(maxP, ctx.currentState.minPrice + 1)));
-            if (clamped !== ctx.currentState.maxPrice) {
-              onWindowLive(ctx.currentState.minPrice, clamped);
+            const clamped = Math.min(maxP, Math.max(nextP, Math.min(maxP, curMin + 1)));
+            if (clamped !== curMax) {
+              onWindowLive(ctx.currentState.priceRange.min, clamped >= maxP - 0.5 ? null : clamped);
             }
           }
         };
@@ -602,16 +650,16 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       wineColor,
       isMobile,
       currentState: state,
+      currentVm: vm,
     };
 
-    applyWindowAndDots(state);
+    applyWindowAndDots(state, vm);
   }
 
-  function updateVisuals(state) {
+  function updateVisuals(state, vm) {
     if (!ctx) return;
-    ctx.currentState = state;
-    applyWindowAndDots(state);
+    applyWindowAndDots(state, vm);
   }
 
-  return { renderFull, updateVisuals };
+  return { renderFull, updateVisuals, hideTooltip };
 }

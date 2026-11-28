@@ -239,24 +239,29 @@ def http_request(
 
 def parse_volume_ml(unit_size: str | None, title: str | None = None) -> tuple[int | None, bool]:
     """Return (total_volume_ml, is_multipack) from packaging/unit size, falling back to title."""
+    combined_lower = f"{unit_size or ''} {title or ''}".lower()
+    has_multi_bottles = bool(re.search(r"\b([2-9]|\d{2,})\s*(?:flessen|flesjes|pack)\b", combined_lower))
     for raw in (unit_size, title):
         if not raw:
             continue
-        s = raw.lower().replace(",", ".").strip()
+        s = re.sub(r"(\d)\s*[.,]\s*(\d)", r"\1.\2", raw.lower().strip())
         m_pack = re.search(r"(\d+)\s*x\s*([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
         if m_pack:
             cnt = int(m_pack.group(1))
             val = float(m_pack.group(2))
             unit = m_pack.group(3)
             mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
-            return int(round(cnt * val * mult)), cnt > 1
+            return int(round(cnt * val * mult)), cnt > 1 or has_multi_bottles
         m_single = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(ml|cl|l|liter)\b", s)
         if m_single:
             val = float(m_single.group(1))
             unit = m_single.group(2)
             mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
-            return int(round(val * mult)), False
-    return None, False
+            ml = int(round(val * mult))
+            if ml == 75000:
+                ml = 750
+            return ml, has_multi_bottles
+    return None, has_multi_bottles
 
 
 def parse_dutch_day_month(day: int | None, month_short: str | None, ref: date | None = None) -> str | None:
@@ -359,17 +364,19 @@ def parse_multibuy_mechanic(
     return False, 1, None
 
 
+_ZERO_PCT_RE = re.compile(r"(?<![0-9.,])0(?:[.,]0)?\s*%")
+_ZERO_ZERO_RE = re.compile(r"(?<![0-9.,])0[.,]0(?![0-9])")
+
+
 def detect_alcohol_free(title: str | None, subcategories: list[str] | None = None) -> bool:
     for sc in subcategories or []:
-        if "alcoholvrij" in sc.lower() or "0.0" in sc.lower() or "0%" in sc.lower():
+        sl = sc.lower()
+        if "alcoholvrij" in sl or _ZERO_ZERO_RE.search(sl) or _ZERO_PCT_RE.search(sl):
             return True
     t = (title or "").lower()
-    if any(
-        tok in t
-        for tok in ("alcoholvrij", "alcohol-vrij", "alcohol free", "0.0%", "0,0%", "0.0 ", "00%", "0%", "simply 0")
-    ):
+    if any(tok in t for tok in ("alcoholvrij", "alcohol-vrij", "alcohol free", "simply 0")):
         return True
-    if re.search(r"\b0[.,]0\b", t):
+    if _ZERO_PCT_RE.search(t) or _ZERO_ZERO_RE.search(t):
         return True
     return False
 
@@ -405,6 +412,8 @@ def infer_wine_type(
         return "sparkling"
     if any(k in t for k in ("rosé", "rose", "blush", "pink")):
         return "rose"
+    if any(k in t for k in ("cabernet sauvignon", "cabernet franc", "cabernet ")):
+        return "red"
     if any(
         k in t
         for k in (
@@ -674,8 +683,17 @@ def save_store_snapshot(
             )
             obs_added += 1
 
-    # Mark SKUs from this store not seen in a full scan as inactive
+    # Mark SKUs from this store not seen in a full scan as inactive, with anti-wipe sanity floor
     if seen_skus:
+        prev_active = conn.execute(
+            "SELECT COUNT(*) FROM store_products WHERE store = ? AND active = 1",
+            (store,),
+        ).fetchone()[0]
+        if prev_active >= 20 and len(seen_skus) < max(10, int(prev_active * 0.5)):
+            conn.rollback()
+            raise RuntimeError(
+                f"Refusing partial snapshot for {store}: saw {len(seen_skus)} SKUs vs {prev_active} previously active"
+            )
         placeholders = ",".join("?" for _ in seen_skus)
         conn.execute(
             f"UPDATE store_products SET active = 0 WHERE store = ? AND sku NOT IN ({placeholders})",

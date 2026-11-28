@@ -91,7 +91,7 @@ input {
   right: 0;
   bottom: -17px;
   height: 3px;
-  background: var(--wine-tab-accent);
+  background: var(--bg-surface);
 }
 
 .tab-dot {
@@ -280,9 +280,9 @@ input {
 }
 
 .style-chip.active {
-  background: var(--bonus);
-  border-color: var(--bonus);
-  color: var(--bonus-ink);
+  background: var(--bg-surface);
+  border-color: var(--bg-surface);
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -454,6 +454,15 @@ input {
   color: var(--ink);
 }
 
+.store-dd-foot {
+  margin-top: 8px;
+  padding: 7px 6px 2px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .store-dd-opt.is-checked .store-dd-name {
   font-weight: 600;
 }
@@ -562,6 +571,14 @@ input {
   height: 8px;
   border-radius: 50%;
   background: var(--bonus);
+}
+
+.lg-dot-next-week {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bg-header);
+  border: 2px solid var(--bonus);
 }
 
 .lg-dot-hollow {
@@ -746,65 +763,85 @@ input {
   outline: none;
 }
 
-.bonus-actions {
+.deal-group {
   display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 2px;
+  gap: 2px;
 }
 
-.bonus-toggle {
+.deal-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 29px;
-  padding: 0 11px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid var(--bonus);
+  gap: 5px;
+  border: none;
   background: transparent;
-  color: var(--ink);
+  color: var(--ink-secondary);
+  padding: 4px 10px;
+  border-radius: calc(var(--radius-md) - 2px);
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.bonus-toggle:hover {
-  background: rgba(255, 121, 0, 0.12);
+.deal-btn[hidden] {
+  display: none;
 }
 
-.bonus-toggle.active {
+.deal-btn:hover {
+  color: var(--ink);
+}
+
+.deal-btn.active {
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(43, 6, 16, 0.1);
+}
+
+.deal-btn[data-deal="on_offer"].active {
   background: var(--bonus);
   color: var(--bonus-ink);
 }
 
+.deal-btn[data-deal="next_week"].active {
+  background: var(--bg-header);
+  color: #ffffff;
+}
+
 .bonus-toggle-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--bonus);
 }
 
-.bonus-toggle.active .bonus-toggle-dot {
+.deal-btn[data-deal="on_offer"].active .bonus-toggle-dot {
   background: var(--bonus-ink);
 }
 
-.bonus-toggle-next {
-  border-color: var(--line-strong);
-  color: var(--ink-secondary);
+.preview-banner {
+  margin-top: var(--space-3);
+  background: #fff4e5;
+  border: 1px solid #f0c080;
+  border-left: 4px solid var(--bonus);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
   font-weight: 600;
-}
-
-.bonus-toggle-next:hover {
-  background: var(--bg-subtle);
   color: var(--ink);
 }
 
-.bonus-toggle-next.active {
-  background: var(--bg-header);
-  border-color: var(--bg-header);
-  color: #ffffff;
-  font-weight: 700;
+.preview-banner[hidden] {
+  display: none;
 }
 
 .window-count {
@@ -817,12 +854,12 @@ input {
   font-weight: 700;
 }
 
-/* Aisle-check comparison banner */
+/* Search result comparison banner */
 .aisle-banner {
   margin-top: var(--space-3);
   background: var(--bg-surface);
   border: 1px solid var(--card-border);
-  border-left: 4px solid var(--bonus);
+  border-left: 4px solid var(--wine);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
   display: flex;
@@ -1063,9 +1100,9 @@ input {
   font-size: var(--text-xs);
   color: var(--ink-muted);
   margin-top: 2px;
-  display: flex;
-  justify-content: flex-end;
-  white-space: nowrap;
+  display: block;
+  text-align: right;
+  white-space: normal;
 }
 
 .bonus-pill {
@@ -1092,6 +1129,11 @@ input {
   background: rgba(138, 14, 40, 0.1);
   border: 1px solid rgba(138, 14, 40, 0.38);
   padding: 1px 6px;
+  white-space: normal;
+  text-align: right;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .bonus-pill-next {
@@ -1238,6 +1280,11 @@ body.has-basket-dock .page {
   color: var(--wine);
   text-decoration: none;
   white-space: nowrap;
+}
+
+.buy-link-muted {
+  color: var(--ink-secondary);
+  font-weight: 600;
 }
 
 .buy-link:hover {
@@ -1650,6 +1697,23 @@ body.has-basket-dock .page {
     justify-content: space-between;
     gap: var(--space-2);
     margin-top: 6px;
+  }
+
+  .basket-dock {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    transform: none;
+    max-width: none;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 9px 12px;
+  }
+
+  .basket-go-btn {
+    padding: 6px 11px;
+    font-size: var(--text-xs);
   }
 
   .m-price-wrap {

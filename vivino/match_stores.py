@@ -37,24 +37,28 @@ TYPE_TO_VIVINO_ID = {
     "fortified": 24,
 }
 
-# Generic wine / supermarket words that must NOT be the sole basis for a match
+# Generic wine / appellation / style / store words that must NOT be the sole basis for a match
 GENERIC_TOKENS = {
     "red", "white", "rose", "rosato", "rosado", "rood", "rode", "wit", "witte",
     "vino", "tinto", "blanco", "bianco", "rosso", "vin", "rouge", "blanc", "wein",
     "rotwein", "weisswein", "wijn", "wijnen", "bubbels", "mousserend", "mousserende",
     "sparkling", "brut", "extra", "dry", "sec", "demi", "doux", "droog", "droge",
     "zoet", "zoete", "halfzoet", "soepel", "stevig", "fris", "vol", "fruitig",
-    "bio", "biologisch", "biologische", "organic", "eco", "vegan",
+    "lieblich", "feinherb", "trocken", "moelleux", "halbtrocken", "sweet", "off",
+    "bio", "biologisch", "biologische", "organic", "eco", "vegan", "premium", "special",
     "selectie", "selection", "classic", "classico", "joven", "roble", "barrique", "oak", "aged",
+    "cuvee", "especial", "tradition", "heritage", "reserve", "reserva", "riserva", "gran", "grande", "grand", "cru",
+    "premier", "classe", "1er", "2eme", "3eme", "4eme", "5eme", "superieur", "superiore",
+    "sobre", "lias", "bush", "vine", "old", "vines", "late", "bottled", "vintage", "harvest",
     "chateau", "domaine", "bodega", "bodegas", "tenuta", "cantina", "casa", "finca",
-    "villa", "clos", "mas", "estate", "vineyards", "vineyard", "winery", "wines",
+    "villa", "clos", "mas", "estate", "vineyards", "vineyard", "winery", "wines", "castello",
     "cellars", "cellar", "famille", "maison", "les", "des", "del", "della", "delle",
     "dei", "van", "der", "den", "het", "een", "voor", "met", "sur", "aux", "du",
-    "la", "le", "el", "il", "lo", "di", "da", "de", "en", "et", "and", "the",
-    "doos", "fles", "pak", "liter", "ml", "cl", "750", "75", "100", "250", "375",
-    "geschenkverpakking", "giftbox", "xl", "mini", "piccolo", "magnum", "spumante",
-    "frizzante",
-    "doc", "docg", "dop", "igp", "igt", "aoc", "aop", "vdp", "vinho", "verde",
+    "la", "le", "el", "il", "lo", "di", "da", "de", "en", "et", "and", "the", "chene", "fut",
+    "doos", "fles", "flessen", "pak", "bag", "box", "bib", "tap", "liter", "ltr", "ml", "cl",
+    "750", "75", "100", "150", "250", "300", "375", "500", "600", "owc", "kist", "houten",
+    "geschenkverpakking", "giftbox", "xl", "mini", "piccolo", "magnum", "spumante", "frizzante",
+    "doc", "docg", "dop", "igp", "igt", "aoc", "aop", "vdp", "vinho", "verde", "appellation",
     # Major grapes
     "merlot", "cabernet", "sauvignon", "chardonnay", "pinot", "noir", "grigio",
     "gris", "blanc", "meunier", "syrah", "shiraz", "malbec", "tempranillo",
@@ -64,21 +68,32 @@ GENERIC_TOKENS = {
     "riesling", "verdejo", "vermentino", "verdicchio", "viognier", "chenin",
     "moscato", "muscat", "gewurztraminer", "gruner", "veltliner", "albarino",
     "alvarinho", "trebbiano", "garganega", "fiano", "pecorino", "cortese",
-    "glera", "macabeo", "airén", "airen", "blend", "assemblage", "cinsault",
-    # Major regions / appellations
+    "glera", "macabeo", "airén", "airen", "blend", "assemblage", "cinsault", "tinta",
+    # Major regions & appellations (never sufficient alone to identify a producer)
     "bordeaux", "bourgogne", "burgundy", "rhone", "loire", "alsace", "elzas",
-    "languedoc", "roussillon", "provence", "champagne", "beaujolais", "medoc",
-    "rioja", "ribera", "rueda", "navarra", "la", "mancha", "valencia", "catalunya",
-    "toscana", "tuscany", "chianti", "piemonte", "piedmont", "puglia", "sicilia",
-    "sicily", "veneto", "abruzzo", "trentino", "alto", "adige", "prosecco", "cava",
-    "cremant", "port", "porto", "tawny", "ruby", "sherry", "espana", "spain",
-    "france", "frankrijk", "italia", "italy", "italie", "chili", "chile",
+    "languedoc", "roussillon", "provence", "champagne", "beaujolais", "medoc", "haut",
+    "pomerol", "margaux", "pauillac", "estephe", "emilion", "saint", "sauternes", "graves", "pessac", "leognan",
+    "chateauneuf", "pape", "sancerre", "pouilly", "fume", "chablis", "nuits", "beaune", "meursault", "cotes", "villages",
+    "rioja", "ribera", "duero", "rueda", "navarra", "mancha", "valencia", "catalunya", "rias", "baixas", "toro", "priorat",
+    "toscana", "tuscany", "chianti", "piemonte", "piedmont", "puglia", "sicilia", "sicily", "salento",
+    "veneto", "abruzzo", "trentino", "alto", "adige", "valpolicella", "amarone", "ripasso", "barolo", "barbaresco", "brunello", "montalcino",
+    "prosecco", "cava", "cremant", "port", "porto", "tawny", "ruby", "sherry", "vermouth",
+    "espana", "spain", "france", "frankrijk", "italia", "italy", "italie", "chili", "chile",
     "argentina", "argentinie", "australia", "australie", "california", "zuid",
     "afrika", "south", "africa", "stellenbosch", "mendoza", "marlborough",
     "central", "valley", "valle", "colchagua", "maule", "maipo", "western", "cape",
-    "pays", "doc", "oc", "cotes", "du", "d", "a", "o", "s",
-    # Store house brands
-    "ah", "albert", "heijn", "jumbo", "dirk", "picnic", "lidl", "gall",
+    "pays", "oc", "d", "a", "o", "s",
+    # Store house brands & Dutch retailers
+    "ah", "albert", "heijn", "jumbo", "dirk", "picnic", "lidl", "gall", "aldi",
+    "vomar", "dekamarkt", "dirckiii", "mitra", "hanos", "valk", "colaris", "okhuysen",
+    "bovino", "wijnbeurs", "wijnvoordeel", "hoogvliet", "plus", "huiswijn", "neon",
+}
+
+STORE_NAMES_ONLY = {
+    "ah", "albert heijn", "jumbo", "dirk", "picnic", "lidl", "aldi", "gall",
+    "gall & gall", "dekamarkt", "vomar", "dirckiii", "mitra", "hanos",
+    "valk wijn", "colaris", "okhuysen", "bovino", "wijnbeurs", "wijnvoordeel",
+    "hoogvliet", "plus", "huiswijn", "1 de beste",
 }
 
 STORE_CACHE_SCHEMA = """
@@ -132,18 +147,41 @@ def tokenize(text: str) -> list[str]:
     return [t for t in cleaned.split() if len(t) >= 2]
 
 
+def _edit_dist_le1(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    i = j = diffs = 0
+    while i < len(short) and j < len(long_):
+        if short[i] == long_[j]:
+            i += 1
+            j += 1
+        else:
+            diffs += 1
+            if diffs > 1:
+                return False
+            j += 1
+    return True
+
+
 def clean_query(title: str, brand: str | None) -> list[str]:
     base = title.strip()
     # Replace dashes/slashes first so Algolia never interprets "- word" as negation
     base = re.sub(r"[-–—/|]+", " ", base)
     if brand:
         b_clean = re.sub(r"[-–—/|]+", " ", brand).strip()
-        if b_clean and b_clean.lower() not in base.lower() and b_clean.lower() not in {"ah", "jumbo", "dirk", "picnic"}:
+        if b_clean and b_clean.lower() not in base.lower() and b_clean.lower() not in STORE_NAMES_ONLY:
             base = f"{b_clean} {base}"
-    # Remove sizes, percentages, packaging
-    q1 = re.sub(r"\b\d+(?:[.,]\d+)?\s*(ml|cl|l|liter|%)\b", " ", base, flags=re.I)
+    # Remove sizes, vintages, percentages, packaging
+    q1 = re.sub(r"\b\d+(?:[.,]\d+)?\s*(ml|cl|l|ltr|liter|%)\b", " ", base, flags=re.I)
+    q1 = re.sub(r"\b(19|20)\d{2}\b", " ", q1)
+    q1 = re.sub(r"\bowc\d*\b|\bin houten kist\b|\bbag in box\b|\bbib\b", " ", q1, flags=re.I)
     q1 = re.sub(r"\b(biologisch|biologische|organic|bio|0\.0%|0,0%|alcoholvrij|geschenkverpakking|doos|pak|fles|per stuk)\b", " ", q1, flags=re.I)
-    q1 = re.sub(r"\b(jumbo|dirk|picnic|ah excellent selectie|ah biologisch|ah)\b", " ", q1, flags=re.I)
+    q1 = re.sub(r"\b(jumbo|dirk|picnic|aldi|lidl|ah excellent selectie|ah biologisch|ah)\b", " ", q1, flags=re.I)
     q1 = re.sub(r"\s+", " ", q1).strip()
 
     q2 = re.sub(
@@ -167,12 +205,15 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     expected_tid = TYPE_TO_VIVINO_ID.get(w_type)
     hit_tid = hit.get("type_id")
     if expected_tid is not None and hit_tid is not None and int(hit_tid) != expected_tid:
-        return 0.0, f"type mismatch ({w_type}!={hit_tid})"
+        # Allow sweet whites matching Vivino dessert (7) when title carries dessert cues
+        sweet_cue = bool(re.search(r"\b(sauternes|tokaji|moelleux|beerenauslese|auslese|late harvest|eiswein|icewine|dessert|sweet)\b", wine.get("title") or "", re.I))
+        if not (w_type == "white" and int(hit_tid) == 7 and sweet_cue):
+            return 0.0, f"type mismatch ({w_type}!={hit_tid})"
 
     stats = hit.get("statistics") or {}
     rating = stats.get("ratings_average")
     rcnt = stats.get("ratings_count") or 0
-    if not rating or float(rating) <= 0 or int(rcnt) < 25:
+    if not rating or float(rating) <= 0 or int(rcnt) < 5:
         return 0.0, f"low/no ratings ({rating}, n={rcnt})"
 
     winery_name = (hit.get("winery") or {}).get("name") or ""
@@ -181,9 +222,12 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     v_full = f"{winery_name} {wine_name}".strip()
     v_all = f"{v_full} {region_name}".strip()
 
-    store_text = wine["title"]
-    brand = wine.get("brand") or ""
-    if brand and brand.lower() not in store_text.lower() and brand.lower() not in {"ah", "jumbo", "dirk", "picnic"}:
+    raw_title = re.sub(r"\b\d+(?:[.,]\d+)?\s*(ml|cl|l|ltr|liter|%)\b", " ", wine["title"], flags=re.I)
+    raw_title = re.sub(r"\b(19|20)\d{2}\b", " ", raw_title)
+    store_text = raw_title
+    brand = (wine.get("brand") or "").strip()
+    has_explicit_brand = bool(brand and brand.lower() not in STORE_NAMES_ONLY)
+    if has_explicit_brand and brand.lower() not in store_text.lower():
         store_text = f"{brand} {store_text}"
 
     s_toks = set(tokenize(store_text))
@@ -198,14 +242,15 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     s_dist = {t for t in s_toks if t not in GENERIC_TOKENS and not t.isdigit()}
     v_dist = {t for t in v_toks if t not in GENERIC_TOKENS and not t.isdigit()}
     w_dist = {t for t in winery_toks if t not in GENERIC_TOKENS and not t.isdigit()}
+    b_dist = {t for t in tokenize(brand) if t not in GENERIC_TOKENS and not t.isdigit()} if has_explicit_brand else set()
 
-    # Allow prefix/substring matches for slight spelling differences (len >= 5)
+    # Strict fuzzy match: exact equality, or edit-distance <= 1 on len >= 8 with same first & last char
     def fuzzy_hit(tok: str, pool: set[str]) -> bool:
         if tok in pool:
             return True
-        if len(tok) >= 5:
+        if len(tok) >= 8:
             for p in pool:
-                if len(p) >= 5 and (p.startswith(tok[:5]) or tok.startswith(p[:5])):
+                if len(p) >= 8 and p[0] == tok[0] and p[-1] == tok[-1] and _edit_dist_le1(tok, p):
                     return True
         return False
 
@@ -218,14 +263,15 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     if not dist_matched:
         return 0.0, f"no distinctive token match ({sorted(s_dist)[:4]} vs {sorted(v_dist)[:4]})"
 
-    # Guard against matching a totally different producer when Vivino winery has distinctive words
+    # Never waive an explicit brand mismatch when both store brand and Vivino winery are distinct producers
     if w_dist and not winery_matched:
-        # Allow only if >= 2 distinctive cuvée tokens matched directly (e.g. "Mucho Mas")
+        if b_dist and not any(fuzzy_hit(bt, v_toks) for bt in b_dist):
+            return 0.0, f"explicit brand mismatch ({sorted(b_dist)[:3]} vs {sorted(w_dist)[:3]})"
         if len(dist_matched) < 2:
             return 0.0, f"winery mismatch ({sorted(w_dist)[:3]})"
 
     # Compute precision/recall across both all tokens and distinctive tokens
-    s_non_noise = {t for t in s_toks if t not in {"rood", "rode", "wit", "witte", "rose", "wijn", "ml", "cl", "750", "75", "bio", "biologisch", "organic", "jumbo", "dirk", "picnic", "ah"}}
+    s_non_noise = {t for t in s_toks if t not in {"rood", "rode", "wit", "witte", "rose", "wijn", "ml", "cl", "750", "75", "bio", "biologisch", "organic", "jumbo", "dirk", "picnic", "ah", "aldi", "lidl"}}
     all_matched = {t for t in s_non_noise if fuzzy_hit(t, v_all_toks)}
     s_cov = len(all_matched) / max(len(s_non_noise), 1)
     dist_cov = len(dist_matched) / max(len(s_dist), 1)
@@ -242,7 +288,6 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     s_grapes = s_toks & major_grapes
     v_grapes = v_toks & major_grapes
     if s_grapes and v_grapes and not (s_grapes & v_grapes):
-        # Allow syrah == shiraz, grenache == garnacha
         equivalents = ({"syrah", "shiraz"}, {"grenache", "garnacha"})
         equiv_ok = any((s_grapes & eq) and (v_grapes & eq) for eq in equivalents)
         if not equiv_ok:
@@ -254,20 +299,30 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
     if extra_retailers:
         return 0.0, f"foreign retailer exclusive ({sorted(extra_retailers)})"
 
-    # Reject tier-upgrade mismatches (e.g. basic Valpolicella must NEVER match Amarone della Valpolicella,
-    # and standard bottle must NEVER match a Reserva/Riserva/Grand Cru/Gold/Black/Cellar Selection tier).
+    # Reject tier-upgrade and distinct flagship/second-wine cuvée mismatches
+    # (note: "cru" excluded from extra_v_tiers because Vivino appends "(Grand Cru Classé)" metadata)
     tier_words = {
-        "amarone", "ripasso", "appassimento", "passimento", "riserva", "reserva",
-        "crianza", "gran", "grand", "cru", "superiore", "gold", "black", "platinum",
-        "prestige", "vintage", "millesime", "imperial", "barolo", "barbaresco",
-        "brunello", "limited", "special", "cellar", "fiefs",
+        "amarone", "ripasso", "appassimento", "passimento", "riserva", "reserva", "reserve",
+        "crianza", "gran", "superiore", "gold", "black", "platinum", "prestige", "vintage",
+        "millesime", "imperial", "barolo", "barbaresco", "brunello", "limited", "cellar", "fiefs",
+        "unico", "pintia", "valbuena", "psi", "tignanello", "sirene", "pagodes", "dame",
+        "chapelle", "coudoulet", "mondot", "massetino", "marchese", "pavillon", "carruades",
+        "belle", "epoque", "vinotheque", "churchill", "comtes",
     }
     extra_v_tiers = (v_toks & tier_words) - s_toks
     missing_s_tiers = (s_toks & tier_words) - v_toks
-    if extra_v_tiers & {"amarone", "ripasso", "appassimento", "barolo", "barbaresco", "brunello", "cru", "gold", "black", "riserva", "reserva", "gran", "cellar", "fiefs"}:
+    if extra_v_tiers & {
+        "amarone", "ripasso", "appassimento", "barolo", "barbaresco", "brunello", "gold", "black",
+        "riserva", "reserva", "reserve", "gran", "cellar", "fiefs", "unico", "tignanello",
+        "pavillon", "carruades", "belle", "epoque", "vinotheque", "churchill", "comtes",
+    }:
         return 0.0, f"tier upgrade mismatch (vivino has {sorted(extra_v_tiers)})"
-    if missing_s_tiers & {"amarone", "ripasso", "gold", "black", "riserva", "reserva", "fiefs"}:
-        return 0.0, f"tier downgrade mismatch (store has {sorted(missing_s_tiers)})"
+    if missing_s_tiers & {
+        "amarone", "ripasso", "gold", "black", "riserva", "reserva", "reserve", "fiefs",
+        "pintia", "valbuena", "psi", "sirene", "pagodes", "dame", "chapelle", "coudoulet",
+        "mondot", "massetino", "marchese", "pavillon", "carruades",
+    }:
+        return 0.0, f"cuvee/tier mismatch (store has {sorted(missing_s_tiers)})"
 
     score = 0.45 * dist_cov + 0.30 * s_cov + 0.25 * v_dist_cov
     if extra_v_tiers:
@@ -278,7 +333,7 @@ def score_candidate(wine: dict[str, Any], hit: dict[str, Any]) -> tuple[float, s
         score += 0.03
     score = min(round(score, 3), 0.99)
 
-    if score < 0.62 or dist_cov < 0.5:
+    if score < 0.62 or dist_cov < 0.5 or (len(v_dist) >= 2 and v_dist_cov < 0.45):
         return score, f"low score ({score:.2f}, dist={dist_cov:.2f}, v_dist={v_dist_cov:.2f})"
     return score, f"ok (dist={dist_cov:.2f}, cov={s_cov:.2f}, v={v_dist_cov:.2f})"
 
@@ -287,15 +342,22 @@ def fetch_missing_tastes(
     conn: sqlite3.Connection,
     wine_ids: list[int],
     vivino_db: Path | None,
-    delay_s: float = 0.25,
+    delay_s: float = 1.0,
+    max_fetches: int = 400,
 ) -> int:
-    # Seed from existing vivino.sqlite if provided
-    already = {r[0] for r in conn.execute("SELECT wine_id FROM store_vivino_tastes").fetchall()}
-    if vivino_db and vivino_db.exists():
+    # Only treat rows with at least one non-null taste bar as cached (avoid permanent NULL poisoning)
+    already = {
+        r[0]
+        for r in conn.execute(
+            "SELECT wine_id FROM store_vivino_tastes WHERE acidity IS NOT NULL OR intensity IS NOT NULL OR sweetness IS NOT NULL"
+        ).fetchall()
+    }
+    if vivino_db and vivino_db.exists() and wine_ids:
         vconn = sqlite3.connect(f"file:{vivino_db}?mode=ro", uri=True)
         vconn.row_factory = sqlite3.Row
-        placeholders = ",".join("?" for _ in wine_ids) if wine_ids else "NULL"
-        if wine_ids:
+        ts = dt.datetime.now(dt.timezone.utc).isoformat()
+        placeholders = ",".join("?" for _ in wine_ids)
+        try:
             rows = vconn.execute(
                 f"""
                 SELECT wine_id, acidity, intensity, sweetness, tannin, fizziness
@@ -306,44 +368,79 @@ def fetch_missing_tastes(
                 """,
                 wine_ids,
             ).fetchall()
-            ts = dt.datetime.now(dt.timezone.utc).isoformat()
             for r in rows:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO store_vivino_tastes
-                    (wine_id, acidity, intensity, sweetness, tannin, fizziness, fetched_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                if any(r[k] is not None for k in ("acidity", "intensity", "sweetness", "tannin")):
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO store_vivino_tastes
+                        (wine_id, acidity, intensity, sweetness, tannin, fizziness, fetched_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (r["wine_id"], r["acidity"], r["intensity"], r["sweetness"], r["tannin"], r["fizziness"], ts),
+                    )
+                    already.add(int(r["wine_id"]))
+        except Exception:
+            pass
+        # Also pre-seed from vivino_observations.structure_json (38k+ EU wines)
+        still_missing = [wid for wid in sorted(set(wine_ids)) if wid not in already]
+        if still_missing:
+            try:
+                ph2 = ",".join("?" for _ in still_missing)
+                obs_rows = vconn.execute(
+                    f"""
+                    SELECT wine_id, structure_json FROM vivino_observations
+                    WHERE wine_id IN ({ph2}) AND structure_json IS NOT NULL AND structure_json != '{{}}'
                     """,
-                    (r["wine_id"], r["acidity"], r["intensity"], r["sweetness"], r["tannin"], r["fizziness"], ts),
-                )
-                already.add(int(r["wine_id"]))
-            conn.commit()
+                    still_missing,
+                ).fetchall()
+                for r in obs_rows:
+                    wid = int(r["wine_id"])
+                    if wid in already:
+                        continue
+                    try:
+                        st = json.loads(r["structure_json"])
+                    except Exception:
+                        continue
+                    if isinstance(st, dict) and any(st.get(k) is not None for k in ("acidity", "intensity", "sweetness", "tannin")):
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO store_vivino_tastes
+                            (wine_id, acidity, intensity, sweetness, tannin, fizziness, fetched_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (wid, st.get("acidity"), st.get("intensity"), st.get("sweetness"), st.get("tannin"), st.get("fizziness"), ts),
+                        )
+                        already.add(wid)
+            except Exception:
+                pass
+        conn.commit()
         vconn.close()
 
-    todo = [wid for wid in sorted(set(wine_ids)) if wid not in already]
+    todo = [wid for wid in sorted(set(wine_ids)) if wid not in already][:max_fetches]
     added = 0
     for idx, wid in enumerate(todo, 1):
         try:
             raw = http_get(f"https://www.vivino.com/api/wines/{wid}/tastes", accept="application/json")
             data = json.loads(raw.decode("utf-8", errors="replace"))
             struct = ((data.get("tastes") or {}).get("structure")) or {}
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO store_vivino_tastes
-                (wine_id, acidity, intensity, sweetness, tannin, fizziness, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    wid,
-                    struct.get("acidity"),
-                    struct.get("intensity"),
-                    struct.get("sweetness"),
-                    struct.get("tannin"),
-                    struct.get("fizziness"),
-                    dt.datetime.now(dt.timezone.utc).isoformat(),
-                ),
-            )
-            added += 1
+            if any(struct.get(k) is not None for k in ("acidity", "intensity", "sweetness", "tannin", "fizziness")):
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO store_vivino_tastes
+                    (wine_id, acidity, intensity, sweetness, tannin, fizziness, fetched_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        wid,
+                        struct.get("acidity"),
+                        struct.get("intensity"),
+                        struct.get("sweetness"),
+                        struct.get("tannin"),
+                        struct.get("fizziness"),
+                        dt.datetime.now(dt.timezone.utc).isoformat(),
+                    ),
+                )
+                added += 1
         except Exception as exc:
             print(f"  [warn] taste {wid}: {exc}", file=sys.stderr)
         if idx % 20 == 0 or idx == len(todo):
@@ -425,9 +522,10 @@ def main() -> int:
                         continue
                     seen_ids.add(int(wid))
                     sc, rsn = score_candidate(w, h)
-                    if sc > best_score:
-                        best_score = sc
-                        best_hit = h
+                    if sc > best_score or (best_hit is None and best_reason == "no hits"):
+                        if sc > best_score:
+                            best_score = sc
+                            best_hit = h
                         best_reason = rsn
                 if best_score >= 0.85:
                     break

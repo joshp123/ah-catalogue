@@ -64,19 +64,26 @@ def _fetch_html(url: str, timeout: int = 25) -> str:
 
 
 def _resolve_devalue(arr: list[Any], val: Any, depth: int = 0) -> Any:
-    """Resolve Nuxt 3 devalue indexed references (preserving bools without treating them as ints)."""
+    """Resolve Nuxt 3 devalue container references without dereferencing already-resolved primitive ints."""
     if depth > 8:
         return val
-    if type(val) is int and 0 <= val < len(arr):
-        return _resolve_devalue(arr, arr[val], depth + 1)
     if isinstance(val, list):
         if len(val) == 2 and isinstance(val[0], str) and val[0] in ("Reactive", "ShallowReactive", "Ref", "ShallowRef"):
-            return _resolve_devalue(arr, val[1], depth + 1)
+            target = arr[val[1]] if type(val[1]) is int and 0 <= val[1] < len(arr) else val[1]
+            return _resolve_devalue(arr, target, depth + 1)
         if len(val) == 1 and val[0] in ("Set", "EmptyShallowRef", "EmptyRef"):
             return []
-        return [_resolve_devalue(arr, x, depth + 1) for x in val]
+        out = []
+        for x in val:
+            target = arr[x] if type(x) is int and 0 <= x < len(arr) else x
+            out.append(_resolve_devalue(arr, target, depth + 1) if isinstance(target, (list, dict)) else target)
+        return out
     if isinstance(val, dict):
-        return {k: _resolve_devalue(arr, v, depth + 1) for k, v in val.items()}
+        out_d: dict[str, Any] = {}
+        for k, v in val.items():
+            target = arr[v] if type(v) is int and 0 <= v < len(arr) else v
+            out_d[k] = _resolve_devalue(arr, target, depth + 1) if isinstance(target, (list, dict)) else target
+        return out_d
     return val
 
 

@@ -42,6 +42,8 @@ def infer_wine_type(category: str | None, title: str | None, vivino_type: str | 
         return "sparkling"
     if any(k in c for k in ("port", "sherry")):
         return "fortified"
+    if any(k in c for k in ("cabernet sauvignon", "cabernet franc", "cabernet ")):
+        return "red"
     if any(
         k in c
         for k in (
@@ -93,7 +95,8 @@ def infer_wine_type(category: str | None, title: str | None, vivino_type: str | 
 def parse_volume_ml(unit_size: str | None) -> int | None:
     if not unit_size:
         return None
-    s = unit_size.lower().replace(",", ".").strip()
+    # Collapse spaces around decimal commas/dots (e.g. AH "0, 75 l" -> "0.75 l")
+    s = re.sub(r"(\d)\s*[.,]\s*(\d)", r"\1.\2", unit_size.lower().strip())
     # Multipacks like "6 x 0.75 l" or "6 x 750 ml"
     m_pack = re.search(r"(\d+)\s*x\s*([0-9.]+)\s*(ml|cl|l)\b", s)
     if m_pack:
@@ -107,7 +110,10 @@ def parse_volume_ml(unit_size: str | None) -> int | None:
         val = float(m_single.group(1))
         unit = m_single.group(2)
         mult = 1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0)
-        return int(round(val * mult))
+        ml = int(round(val * mult))
+        if ml == 75000:
+            return 750
+        return ml
     return None
 
 
@@ -230,10 +236,14 @@ def load_vivino_join_maps(vivino_db: str) -> tuple[dict[int, dict], dict[int, di
     return matches, wines, obs_map, tastes_map
 
 
-def atomic_write_json(path: Path, payload: Any) -> None:
+def atomic_write_json(path: Path, payload: Any, *, compact: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if compact:
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    else:
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -249,6 +259,42 @@ ISO_COUNTRIES = {
 }
 
 
+UPPER_ACRONYMS = {"IGP", "DOC", "DOCG", "AOP", "AOC", "DO", "DOCA", "IGT", "BIB", "NV", "VS", "VSOP", "XO", "PX", "LBV", "VDP", "PDO", "PGI", "BRUT", "II", "III", "IV"}
+LOWER_WORDS = {"de", "du", "des", "del", "della", "delle", "dei", "da", "di", "la", "le", "les", "el", "los", "las", "van", "der", "den", "en", "et", "y", "e", "a", "au", "aux", "sur", "in", "of", "the", "and"}
+
+
+def smart_title_case(text: str) -> str:
+    letters = [ch for ch in text if ch.isalpha()]
+    if len(letters) < 6:
+        return text
+    upper_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
+    if upper_ratio < 0.85:
+        return text
+    words = text.split()
+    out = []
+    for idx, w in enumerate(words):
+        clean = re.sub(r"[^A-Za-z]", "", w).upper()
+        if clean in UPPER_ACRONYMS:
+            out.append(w.upper() if clean != "DOCA" else "DOCa")
+            continue
+        low = w.lower()
+        if idx > 0 and low in LOWER_WORDS:
+            out.append(low)
+            continue
+        # Handle apostrophes like D'AVOLA or L'ESPRIT
+        parts = re.split(r"(['’\-])", low)
+        rebuilt = []
+        for p in parts:
+            if p in ("'", "’", "-") or not p:
+                rebuilt.append(p)
+            elif p in ("d", "l") and len(parts) > 1:
+                rebuilt.append(p)
+            else:
+                rebuilt.append(p[0].upper() + p[1:])
+        out.append("".join(rebuilt))
+    return " ".join(out)
+
+
 def clean_display_title(title: str, store: str) -> str:
     t = title.strip()
     if store == "jumbo":
@@ -257,7 +303,42 @@ def clean_display_title(title: str, store: str) -> str:
         t = re.sub(r"\s*[-–—]?\s*\b75\s*cl\b\s*$", "", t, flags=re.I)
         t = re.sub(r"\s+[-–—]\s+", " ", t)
         t = re.sub(r"\s+", " ", t).strip(" -–—")
+    t = smart_title_case(t)
     return t
+
+
+def normalize_multibuy_desc(desc: str | None) -> str | None:
+    if not desc:
+        return None
+    s = re.sub(r"\s+", " ", str(desc)).strip()
+    if not s or s.upper() == "ACTIE":
+        return None
+    if re.search(r"2e\s+halve\s+prijs", s, re.I):
+        return "2nd half price"
+    m_pct = re.search(r"2e\s*=?\s*(\d+)%\s*korting", s, re.I)
+    if m_pct:
+        return f"2nd {m_pct.group(1)}% off"
+    m_for = re.search(r"(\d+)\s*voor\s*€?\s*(\d+(?:[.,]\d+)?)", s, re.I)
+    if m_for:
+        price = m_for.group(2).replace(",", ".")
+        return f"{m_for.group(1)} for €{price}"
+    m_plus = re.search(r"(\d+)\s*\+\s*(\d+)\s*gratis", s, re.I)
+    if m_plus:
+        return f"{m_plus.group(1)}+{m_plus.group(2)} free"
+    m_case = re.search(r"per\s+doos\s*€?\s*(\d+(?:[.,]\d+)?)\s*,?-?", s, re.I)
+    if m_case:
+        return f"€{m_case.group(1).replace(',', '.')} per case"
+    m_from = re.search(r"vanaf\s+(\d+)\s+stuks?\s*€?\s*(\d+(?:[.,]\d+)?)", s, re.I)
+    if m_from:
+        return f"{m_from.group(1)}+ bottles: €{m_from.group(2).replace(',', '.')} each"
+    return s
+
+
+def is_valid_bag_in_box(title: str | None, size: str | None) -> bool:
+    hay = f"{title or ''} {size or ''}"
+    if re.search(r"\b(gift\s*box|black\s*box|collection\s*case|wooden|kist|cadeau|geschenk|owc)\b", hay, re.I):
+        return False
+    return bool(re.search(r"\b(bag[\s-]*in[\s-]*box|bib|wijntap|tap|schenkpak|wijnbox)\b", hay, re.I))
 
 
 def normalize_country(country: str | None) -> str | None:
@@ -293,12 +374,31 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Export joined multi-store Albert Wine static JSON")
     p.add_argument("--ah-db", default=DEFAULT_AH_DB, help="Path to ah.sqlite")
     p.add_argument("--vivino-db", default=DEFAULT_VIVINO_DB, help="Path to vivino.sqlite")
+    p.add_argument("--store-matches-db", default="", help="Optional store_matches.sqlite for shared Vivino taste profiles")
     p.add_argument("--extra-matched", action="append", default=[], help="Optional matched JSON files from match_stores.py")
     p.add_argument("--out-dir", required=True, help="Output directory for wines.json and summary.json")
     args = p.parse_args()
 
     ah_rows = load_ah_wines(args.ah_db)
     matches, wines, obs_map, tastes_map = load_vivino_join_maps(args.vivino_db)
+    if args.store_matches_db and Path(args.store_matches_db).exists():
+        sm_conn = sqlite3.connect(f"file:{args.store_matches_db}?mode=ro", uri=True)
+        sm_conn.row_factory = sqlite3.Row
+        try:
+            for r in sm_conn.execute("SELECT * FROM store_vivino_tastes").fetchall():
+                wid = int(r["wine_id"])
+                if wid not in tastes_map or all(
+                    tastes_map[wid].get(k) is None for k in ("intensity", "sweetness", "acidity")
+                ):
+                    tastes_map[wid] = {
+                        "acidity": r["acidity"],
+                        "intensity": r["intensity"],
+                        "sweetness": r["sweetness"],
+                        "tannin": r["tannin"],
+                        "fizziness": r["fizziness"],
+                    }
+        finally:
+            sm_conn.close()
 
     exported: list[dict[str, Any]] = []
     counts_by_type: dict[str, dict[str, int]] = {}
@@ -414,9 +514,9 @@ def main() -> None:
             "is_offer": is_public_offer,
             "is_online_only_offer": is_online_only_offer,
             "promo_eligibility": promo_elig or None,
-            "is_multibuy": bool(multibuy_desc),
+            "is_multibuy": bool(normalize_multibuy_desc(multibuy_desc)),
             "min_qualifying_qty": min_qty,
-            "multibuy_desc": multibuy_desc,
+            "multibuy_desc": normalize_multibuy_desc(multibuy_desc),
             "multibuy_effective_unit_eur": multibuy_unit,
             "upcoming_bonus": upcoming_bonus,
             "discount_desc": None if is_card_only else discount_desc,
@@ -461,6 +561,7 @@ def main() -> None:
     for rec in exported:
         counts_by_store[rec["store"]] = counts_by_store.get(rec["store"], 0) + 1
 
+    seen_extra: set[tuple[str, str]] = set()
     for extra_path in args.extra_matched:
         ep = Path(extra_path)
         if not ep.exists():
@@ -471,11 +572,30 @@ def main() -> None:
             if ew.get("is_alcohol_free") or ew.get("is_multipack"):
                 continue
             store = str(ew["store"])
+            if store == "gall_full":
+                store = "gall"
+            # Aldi.nl already publishes its live regular shelf; skip stale Hamersma-only review rows.
+            prod_url = ew.get("product_url") or ""
+            if store == "aldi" and (
+                "degrotehamersma.nl" in prod_url.lower() or ew.get("in_online_catalogue") is False
+            ):
+                continue
+            # Lidl NL: keep live weekly flyers + recent (<= 6 months) Hamersma shelf tastings; drop old 2025 ghosts.
+            if store == "lidl" and "degrotehamersma.nl" in prod_url.lower():
+                tasted = str(ew.get("tasted_date") or "")
+                if not tasted or tasted < "2026-05-28":
+                    continue
             ssku = str(ew.get("store_sku") or ew["sku"])
+            if (store, ssku) in seen_extra:
+                continue
+            seen_extra.add((store, ssku))
             if not ew.get("in_stock", True):
                 continue
             wtype = ew.get("wine_type") or "red"
             if wtype not in ("red", "white", "rose", "sparkling", "fortified", "dessert"):
+                continue
+            title_clean = clean_display_title(ew["title"], store)
+            if re.search(r"\b(kookwijn|fust|keykeg)\b", title_clean, re.I):
                 continue
             wid = int(ew["vivino_wine_id"]) if ew.get("vivino_wine_id") else None
             vw = wines.get(wid) if wid else None
@@ -487,23 +607,41 @@ def main() -> None:
                     grapes = json.loads(vw["grapes_json"])
                 except Exception:
                     grapes = []
+            elif isinstance(ew.get("grape"), str) and ew.get("grape"):
+                grapes = [g.strip() for g in re.split(r"[,/]", ew["grape"]) if g.strip()][:3]
             rating_val = ew.get("rating")
             rcnt_val = ew.get("ratings_count")
             status = ew.get("match_status") or "unmatched"
+            viv_name = ew.get("vivino_name") or (vw.get("full_name") if vw else None)
+            # Guard known house-brand homonyms & stale false matches from legacy matcher
+            tl = title_clean.lower()
+            if (
+                (store == "dirk" and "neon" in tl and viv_name and "neon-eon" in viv_name.lower())
+                or (store == "jumbo" and "lieblich witte wijn" in tl)
+                or (store == "dirk" and "vino de casa semi sweet" in tl)
+            ):
+                status = "unmatched"
+                wid = None
+                viv_name = None
+                rating_val = None
+                rcnt_val = None
 
             reg = float(ew.get("regular_price_eur") or ew["price_eur"])
             cur = float(ew["price_eur"])
             is_offer = bool(ew.get("is_offer"))
-            mb_desc = ew.get("multibuy_desc")
+            raw_mb_desc = ew.get("multibuy_desc")
             min_q = int(ew.get("min_qualifying_qty") or 1)
             mb_unit = ew.get("multibuy_effective_unit_eur") or ew.get("multibuy_per_bottle_eur")
-            if mb_desc and mb_unit is None:
-                mb_unit = compute_multibuy_unit_price(mb_desc, reg, min_q)
+            if raw_mb_desc and mb_unit is None:
+                mb_unit = compute_multibuy_unit_price(raw_mb_desc, reg, min_q)
+            mb_desc = normalize_multibuy_desc(raw_mb_desc)
+            if not mb_desc:
+                mb_unit = None
 
             rec = {
                 "sku": f"{store}:{ssku}",
                 "ah_sku": None,
-                "title": clean_display_title(ew["title"], store),
+                "title": title_clean,
                 "brand": ew.get("brand"),
                 "store": store,
                 "private_label": False,
@@ -515,7 +653,7 @@ def main() -> None:
                 "regular_price_eur": round(reg, 2),
                 "promo_price_eur": round(float(ew["promo_price_eur"]), 2) if ew.get("promo_price_eur") is not None else None,
                 "price_was_eur": round(float(ew["price_was_eur"]), 2) if ew.get("price_was_eur") is not None else (round(reg, 2) if is_offer and reg > cur else None),
-                "card_price_eur": None,
+                "card_price_eur": round(float(ew["premium_price_eur"]), 2) if ew.get("premium_price_eur") is not None else None,
                 "price_per_75cl_eur": ew.get("price_per_75cl_eur"),
                 "is_offer": is_offer,
                 "is_online_only_offer": bool(ew.get("is_online_only_offer")),
@@ -535,7 +673,7 @@ def main() -> None:
                 "app_only": bool(ew.get("app_only") or ew.get("availability") == "app_only" or store == "picnic"),
                 "match_status": status,
                 "vivino_wine_id": wid,
-                "vivino_name": ew.get("vivino_name") or (vw.get("full_name") if vw else None),
+                "vivino_name": viv_name,
                 "winery": ew.get("winery") or (vw.get("winery_name") if vw else None),
                 "region": ew.get("region") or (vw.get("region_name") if vw else None),
                 "country": normalize_country((vw.get("country_name") if vw else None) or ew.get("country")),
@@ -567,7 +705,153 @@ def main() -> None:
         "by_store": counts_by_store,
         "by_type": counts_by_type,
     }
-    atomic_write_json(out_dir / "wines.json", {"generated_at": summary["generated_at"], "wines": exported})
+    SUPERMARKET_STORES = {
+        "ah", "gall", "jumbo", "picnic", "dirk",
+        "lidl", "aldi", "plus", "hoogvliet", "dekamarkt", "vomar",
+    }
+
+    def _is_chart_eligible_rec(r: dict[str, Any]) -> bool:
+        if r.get("match_status") != "matched" or r.get("is_multipack"):
+            return False
+        if r.get("rating") is None or (r.get("ratings_count") or 0) < 100:
+            return False
+        if r.get("wine_type") not in ("red", "white", "rose", "sparkling"):
+            return False
+        if re.search(r"\b(bellini|hugo|spritz|sangria|glühwein|gluhwein|kookwijn|fust|keykeg)\b", r.get("title") or "", re.I):
+            return False
+        vol = r.get("volume_ml")
+        is_box = is_valid_bag_in_box(r.get("title"), r.get("size"))
+        return bool(r.get("is_standard_75cl")) or (
+            isinstance(vol, (int, float))
+            and ((375 <= vol <= 1500) or (1500 < vol <= 3000 and is_box))
+        )
+
+    def _norm_price(r: dict[str, Any]) -> float:
+        p = float(r.get("price_eur") or 0.0)
+        vol = r.get("volume_ml")
+        if not r.get("is_standard_75cl") and isinstance(vol, (int, float)) and vol > 0:
+            return round(p * 750.0 / float(vol), 2)
+        return p
+
+    def _collect_band_skus(pool: list[dict[str, Any]], eps: float = 0.25) -> set[str]:
+        ordered = sorted(pool, key=lambda r: (_norm_price(r), -(r.get("rating") or 0.0), -(r.get("ratings_count") or 0)))
+        best = -1.0
+        keep: set[str] = set()
+        for r in ordered:
+            rating = float(r.get("rating") or 0.0)
+            if rating > best:
+                best = rating
+            if best - rating <= eps + 1e-9:
+                keep.add(str(r["sku"]))
+        return keep
+
+    def _select_supermarket_frontier_skus(super_recs: list[dict[str, Any]]) -> set[str]:
+        elig = [r for r in super_recs if _is_chart_eligible_rec(r)]
+        keep: set[str] = set()
+        for wt in ("red", "white", "rose", "sparkling"):
+            wt_pool = [r for r in elig if r.get("wine_type") == wt]
+            # Overall supermarket frontier + band
+            keep |= _collect_band_skus(wt_pool, eps=0.25)
+            # Per-store frontier + band so selecting any single supermarket is instant in Tier 1
+            for st in SUPERMARKET_STORES:
+                st_pool = [r for r in wt_pool if r.get("store") == st]
+                if st_pool:
+                    keep |= _collect_band_skus(st_pool, eps=0.20)
+            # Style filter slices
+            if wt == "red":
+                slices = [
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is not False and ((r.get("taste") or {}).get("tannin") or 3.0) < 3.1],
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is not False and ((r.get("taste") or {}).get("tannin") or 3.0) >= 3.1],
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is False],
+                ]
+            elif wt == "white":
+                slices = [
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is not False and ((r.get("taste") or {}).get("intensity") or 3.0) < 3.2],
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is not False and ((r.get("taste") or {}).get("intensity") or 3.0) >= 3.2],
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is False],
+                ]
+            else:
+                slices = [
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is not False],
+                    [r for r in wt_pool if (r.get("taste") or {}).get("is_dry") is False],
+                ]
+            for sl in slices:
+                keep |= _collect_band_skus(sl, eps=0.20)
+            # Active deals & next-week bonuses always appear in first paint
+            for r in wt_pool:
+                if r.get("is_offer") or r.get("is_multibuy") or r.get("upcoming_bonus"):
+                    keep.add(str(r["sku"]))
+        return keep
+
+    super_raw = [r for r in exported if r["store"] in SUPERMARKET_STORES]
+    frontier_skus = _select_supermarket_frontier_skus(super_raw)
+
+    compact_frontier = []
+    compact_super_rest = []
+    compact_extra = []
+    store_eligible_counts: dict[str, dict[str, int]] = {}
+    extra_eligible_counts: dict[str, dict[str, int]] = {}
+    total_matched_eligible = 0
+
+    for rec in exported:
+        is_elig = _is_chart_eligible_rec(rec)
+        if is_elig:
+            total_matched_eligible += 1
+            wt = rec["wine_type"]
+            st_all = store_eligible_counts.setdefault(wt, {})
+            st_all[rec["store"]] = st_all.get(rec["store"], 0) + 1
+
+        c = {k: v for k, v in rec.items() if v is not None and v is not False and v != []}
+        # Strip dead/redundant fields to stay well under CloudFront's 10 MB Brotli compression ceiling
+        c.pop("ah_url", None)
+        c.pop("vivino_url", None)
+        if c.get("regular_price_eur") == c.get("price_eur"):
+            c.pop("regular_price_eur", None)
+        if c.get("min_qualifying_qty") == 1:
+            c.pop("min_qualifying_qty", None)
+        if "taste" in c and isinstance(c["taste"], dict):
+            t = {
+                tk: tv
+                for tk, tv in c["taste"].items()
+                if tv is not None and tk not in ("body_label", "dryness_label")
+            }
+            if t:
+                c["taste"] = t
+            else:
+                del c["taste"]
+
+        if rec["store"] in SUPERMARKET_STORES:
+            if str(rec["sku"]) in frontier_skus:
+                compact_frontier.append(c)
+            else:
+                compact_super_rest.append(c)
+        elif is_elig:
+            compact_extra.append(c)
+            wt = rec["wine_type"]
+            st_map = extra_eligible_counts.setdefault(wt, {})
+            st_map[rec["store"]] = st_map.get(rec["store"], 0) + 1
+
+    # Deduplicated supermarket eligible counts per wine type so first-paint tab counts never jump
+    super_type_keys: dict[str, set[str]] = {wt: set() for wt in ("red", "white", "rose", "sparkling")}
+    for r in super_raw:
+        if not _is_chart_eligible_rec(r):
+            continue
+        wt = r["wine_type"]
+        wid = r.get("vivino_wine_id")
+        dk = f"{wid}:{'75' if r.get('is_standard_75cl') else 'alt'}" if wid else f"sku:{r['sku']}"
+        super_type_keys[wt].add(dk)
+    summary["supermarket_type_totals"] = {wt: len(ks) for wt, ks in super_type_keys.items()}
+    summary["store_eligible_counts"] = store_eligible_counts
+    summary["extra_store_counts"] = extra_eligible_counts
+    summary["total_matched_eligible"] = total_matched_eligible
+    summary["frontier_skus"] = len(compact_frontier)
+    summary["supermarket_skus"] = len(compact_frontier) + len(compact_super_rest)
+    summary["extra_skus"] = len(compact_extra)
+
+    atomic_write_json(out_dir / "wines-frontier.json", {"generated_at": summary["generated_at"], "wines": compact_frontier}, compact=True)
+    atomic_write_json(out_dir / "wines-supermarkets.json", {"generated_at": summary["generated_at"], "wines": compact_super_rest}, compact=True)
+    atomic_write_json(out_dir / "wines.json", {"generated_at": summary["generated_at"], "wines": compact_frontier + compact_super_rest}, compact=True)
+    atomic_write_json(out_dir / "wines-extra.json", {"generated_at": summary["generated_at"], "wines": compact_extra}, compact=True)
     atomic_write_json(out_dir / "summary.json", summary)
     print(json.dumps(summary, indent=2))
 

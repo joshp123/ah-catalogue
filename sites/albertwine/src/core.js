@@ -1,16 +1,16 @@
 /**
- * Pure domain core for Albert Wine (multi-supermarket).
- * Zero DOM dependencies: computes the active wine universe across AH, Gall & Gall,
- * Jumbo, Picnic, and Dirk; deduplicates exact cross-store bottle matches by
- * vivino_wine_id at the cheapest selected store; handles this-week vs next-week
- * bonus pricing and multi-buy highlights; computes the 0.15★ best-value band.
+ * Pure domain core for Albert Wine.
+ * Zero DOM dependencies: computes the active wine universe across Dutch
+ * supermarkets, wholesale, and specialist shops; deduplicates cross-store
+ * Vivino matches at the cheapest selected store; handles active offers and
+ * next-week previews; and computes the 0.15★ top-value band.
  */
 
 export const BAND_EPS = 0.15;
 export const MIN_REVIEWS = 100;
 export const LOG_MIN_PRICE = 2.5;
 export const LOG_MAX_PRICE = 250;
-export const SUPERMARKET_MAX_PRICE = 75;
+export const SUPERMARKET_MAX_PRICE = 250;
 
 export const STORE_GROUPS = [
   { id: "supermarket", label: "Supermarkets", defaultOn: true },
@@ -20,27 +20,27 @@ export const STORE_GROUPS = [
 
 export const STORES = [
   // Supermarkets (default ON)
-  { id: "ah", group: "supermarket", shortLabel: "AH", label: "Albert Heijn", color: "#0088d6", buyLabel: "AH ↗", priority: 1 },
-  { id: "gall", group: "supermarket", shortLabel: "Gall", label: "Gall & Gall", color: "#8a0e28", buyLabel: "AH ↗", priority: 2 },
-  { id: "jumbo", group: "supermarket", shortLabel: "Jumbo", label: "Jumbo", color: "#c98800", buyLabel: "Jumbo ↗", priority: 3 },
-  { id: "picnic", group: "supermarket", shortLabel: "Picnic", label: "Picnic", color: "#15803d", buyLabel: "Picnic app ↗", priority: 4 },
-  { id: "dirk", group: "supermarket", shortLabel: "Dirk", label: "Dirk", color: "#d1232a", buyLabel: "Dirk ↗", priority: 5 },
-  { id: "lidl", group: "supermarket", shortLabel: "Lidl", label: "Lidl", color: "#1d4ed8", buyLabel: "Lidl ↗", priority: 6 },
-  { id: "aldi", group: "supermarket", shortLabel: "Aldi", label: "Aldi", color: "#0284c7", buyLabel: "Aldi ↗", priority: 7 },
-  { id: "plus", group: "supermarket", shortLabel: "PLUS", label: "PLUS", color: "#16a34a", buyLabel: "PLUS ↗", priority: 8 },
-  { id: "hoogvliet", group: "supermarket", shortLabel: "Hoogvliet", label: "Hoogvliet", color: "#0369a1", buyLabel: "Hoogvliet ↗", priority: 9 },
-  { id: "dekamarkt", group: "supermarket", shortLabel: "Deka", label: "DekaMarkt", color: "#b91c1c", buyLabel: "Deka ↗", priority: 10 },
-  { id: "vomar", group: "supermarket", shortLabel: "Vomar", label: "Vomar", color: "#c2410c", buyLabel: "Vomar ↗", priority: 11 },
-  // Wine shops & liquor chains (opt-in, hidden by default)
-  { id: "valkwijn", group: "specialist", shortLabel: "Valk Wijn", label: "Valk Wijn", color: "#6d28d9", buyLabel: "Valk Wijn ↗", priority: 10 },
-  { id: "colaris", group: "specialist", shortLabel: "Colaris", label: "Colaris", color: "#4c1d95", buyLabel: "Colaris ↗", priority: 11 },
-  { id: "okhuysen", group: "specialist", shortLabel: "Okhuysen", label: "Okhuysen", color: "#0f766e", buyLabel: "Okhuysen ↗", priority: 12 },
-  { id: "mitra", group: "specialist", shortLabel: "Mitra", label: "Mitra", color: "#a16207", buyLabel: "Mitra ↗", priority: 13 },
-  { id: "dirckiii", group: "specialist", shortLabel: "DirckIII", label: "DirckIII", color: "#991b1b", buyLabel: "DirckIII ↗", priority: 14 },
-  { id: "wijnbeurs", group: "specialist", shortLabel: "Wijnbeurs", label: "Wijnbeurs", color: "#7e22ce", buyLabel: "Wijnbeurs ↗", priority: 15 },
-  { id: "wijnvoordeel", group: "specialist", shortLabel: "Wijnvoordeel", label: "Wijnvoordeel", color: "#be185d", buyLabel: "Wijnvoordeel ↗", priority: 16 },
-  // Wholesale (opt-in, hidden by default)
-  { id: "hanos", group: "wholesale", shortLabel: "HANOS", label: "HANOS", color: "#334155", buyLabel: "HANOS ↗", priority: 17 },
+  { id: "ah", group: "supermarket", shortLabel: "AH", label: "Albert Heijn", buyLabel: "AH ↗", priority: 1 },
+  { id: "gall", group: "supermarket", shortLabel: "Gall", label: "Gall & Gall", buyLabel: "Gall ↗", priority: 2 },
+  { id: "jumbo", group: "supermarket", shortLabel: "Jumbo", label: "Jumbo", buyLabel: "Jumbo ↗", priority: 3 },
+  { id: "picnic", group: "supermarket", shortLabel: "Picnic", label: "Picnic", buyLabel: "Picnic app ↗", priority: 4 },
+  { id: "plus", group: "supermarket", shortLabel: "PLUS", label: "PLUS", buyLabel: "PLUS ↗", priority: 5 },
+  { id: "dirk", group: "supermarket", shortLabel: "Dirk", label: "Dirk", buyLabel: "Dirk ↗", priority: 6 },
+  { id: "hoogvliet", group: "supermarket", shortLabel: "Hoogvliet", label: "Hoogvliet", buyLabel: "Hoogvliet ↗", priority: 7 },
+  { id: "dekamarkt", group: "supermarket", shortLabel: "Deka", label: "DekaMarkt", buyLabel: "Deka ↗", priority: 8 },
+  { id: "vomar", group: "supermarket", shortLabel: "Vomar", label: "Vomar", buyLabel: "Vomar ↗", priority: 9 },
+  { id: "aldi", group: "supermarket", shortLabel: "Aldi", label: "Aldi", buyLabel: "Aldi ↗", priority: 10 },
+  { id: "lidl", group: "supermarket", shortLabel: "Lidl", label: "Lidl", buyLabel: "Lidl ↗", priority: 11 },
+  // Wholesale (opt-in)
+  { id: "hanos", group: "wholesale", shortLabel: "HANOS", label: "HANOS", buyLabel: "HANOS ↗", priority: 12 },
+  // Specialists (opt-in)
+  { id: "valkwijn", group: "specialist", shortLabel: "Valk Wijn", label: "Valk Wijn", buyLabel: "Valk Wijn ↗", priority: 13 },
+  { id: "colaris", group: "specialist", shortLabel: "Colaris", label: "Colaris", buyLabel: "Colaris ↗", priority: 14 },
+  { id: "okhuysen", group: "specialist", shortLabel: "Okhuysen", label: "Okhuysen", buyLabel: "Okhuysen ↗", priority: 15 },
+  { id: "mitra", group: "specialist", shortLabel: "Mitra", label: "Mitra", buyLabel: "Mitra ↗", priority: 16 },
+  { id: "dirckiii", group: "specialist", shortLabel: "DirckIII", label: "DirckIII", buyLabel: "DirckIII ↗", priority: 17 },
+  { id: "wijnbeurs", group: "specialist", shortLabel: "Wijnbeurs", label: "Wijnbeurs", buyLabel: "Wijnbeurs ↗", priority: 18 },
+  { id: "wijnvoordeel", group: "specialist", shortLabel: "Wijnvoordeel", label: "Wijnvoordeel", buyLabel: "Wijnvoordeel ↗", priority: 19 },
 ];
 
 export const STORE_MAP = Object.fromEntries(STORES.map((s) => [s.id, s]));
@@ -54,11 +54,12 @@ export const WINE_TYPES = [
   { id: "sparkling", label: "Sparkling", color: "#7a5916", dotColor: "#cfb16e" },
 ];
 
+// Progressive non-empty caps grounded in Dutch supermarket pricing (median €10.49)
 export const PRICE_PRESETS = [
-  { id: "all", label: "All €", min: LOG_MIN_PRICE, max: LOG_MAX_PRICE },
-  { id: "under8", label: "Under €8", min: LOG_MIN_PRICE, max: 8 },
-  { id: "sweet", label: "€8 to €15", min: 8, max: 15 },
-  { id: "over15", label: "€15+", min: 15, max: LOG_MAX_PRICE },
+  { id: "under10", label: "Under €10", min: null, max: 9.99 },
+  { id: "under20", label: "Under €20", min: null, max: 20 },
+  { id: "over20", label: "€20+", min: 20.01, max: null },
+  { id: "all", label: "All prices", min: null, max: null },
 ];
 
 export const STYLE_FILTERS = {
@@ -66,25 +67,25 @@ export const STYLE_FILTERS = {
     {
       id: "all",
       label: "All reds",
-      description: "Every matched red wine across all taste styles.",
+      description: "All red wines.",
       match: () => true,
     },
     {
       id: "smooth",
-      label: "Smooth & easy",
-      description: "Rich red wine without mouth-drying bitterness (Merlot, Malbec, Carménère).",
-      match: (w) => w.taste?.is_dry !== false && (w.taste?.tannin ?? 3.0) < 3.1,
+      label: "Soft & dry",
+      description: "Dry red wine with low bitterness (Merlot, Malbec, Carménère).",
+      match: (w) => w.taste?.is_dry !== false && w.taste?.tannin != null && w.taste.tannin < 3.1,
     },
     {
       id: "bold",
-      label: "Bold & dry",
-      description: "Heavier and drier with noticeable mouth grip; built for steak or rich food (Cabernet, Bordeaux).",
-      match: (w) => w.taste?.is_dry !== false && (w.taste?.tannin ?? 3.0) >= 3.1,
+      label: "Full & dry",
+      description: "Dry, heavier red wine with firm bitterness for rich food (Cabernet, Bordeaux).",
+      match: (w) => w.taste?.is_dry !== false && w.taste?.tannin != null && w.taste.tannin >= 3.1,
     },
     {
       id: "sweet",
-      label: "Sweet & jammy",
-      description: "Noticeably fruity and sweet with zero bitterness (Primitivo, Appassimento, 19 Crimes).",
+      label: "Fruity & sweet",
+      description: "Sweeter red wine with little bitterness (Primitivo, Appassimento).",
       match: (w) => w.taste?.is_dry === false,
     },
   ],
@@ -92,25 +93,25 @@ export const STYLE_FILTERS = {
     {
       id: "all",
       label: "All whites",
-      description: "Every matched white wine across all taste styles.",
+      description: "All white wines.",
       match: () => true,
     },
     {
       id: "crisp",
-      label: "Crisp & fresh",
-      description: "Cold, light, and zippy like a crisp lager (Pinot Grigio, Sauvignon Blanc).",
-      match: (w) => w.taste?.is_dry !== false && (w.taste?.intensity ?? 3.0) < 3.2,
+      label: "Light & dry",
+      description: "Dry, light white wine, similar in freshness to a crisp lager (Pinot Grigio, Sauvignon Blanc).",
+      match: (w) => w.taste?.is_dry !== false && w.taste?.intensity != null && w.taste.intensity < 3.2,
     },
     {
       id: "rich",
-      label: "Rich & buttery",
-      description: "Fuller, rounder, often oaky white (wooded Chardonnay, Chenin Blanc).",
-      match: (w) => w.taste?.is_dry !== false && (w.taste?.intensity ?? 3.0) >= 3.2,
+      label: "Full & dry",
+      description: "Dry, fuller white wine, often aged in oak (oaked Chardonnay, Chenin Blanc).",
+      match: (w) => w.taste?.is_dry !== false && w.taste?.intensity != null && w.taste.intensity >= 3.2,
     },
     {
       id: "sweet",
       label: "Fruity & sweet",
-      description: "Noticeably sweeter, fruit-forward white (Pecorino, sweeter Chardonnay, Viognier).",
+      description: "Sweeter white wine with stronger fruit taste (Viognier, sweeter Chardonnay).",
       match: (w) => w.taste?.is_dry === false,
     },
   ],
@@ -118,19 +119,19 @@ export const STYLE_FILTERS = {
     {
       id: "all",
       label: "All rosés",
-      description: "Every matched rosé bottle.",
+      description: "All rosé wines.",
       match: () => true,
     },
     {
       id: "dry",
-      label: "Dry & crisp",
-      description: "Light, cold, and refreshing with no noticeable sweetness.",
-      match: (w) => w.taste?.is_dry !== false,
+      label: "Dry",
+      description: "Light, dry rosé with no sweetness.",
+      match: (w) => w.taste?.is_dry === true,
     },
     {
       id: "sweet",
-      label: "Fruity & sweet",
-      description: "Softer and noticeably sweeter berry rosé.",
+      label: "Sweet",
+      description: "Sweeter rosé with berry fruit.",
       match: (w) => w.taste?.is_dry === false,
     },
   ],
@@ -138,19 +139,21 @@ export const STYLE_FILTERS = {
     {
       id: "all",
       label: "All sparkling",
-      description: "Every matched bottle of Champagne, Cava, Prosecco, Crémant, and Moscato.",
+      description: "All sparkling wines.",
       match: () => true,
     },
     {
       id: "dry",
       label: "Dry (Brut)",
-      description: "Crisp, dry bubbles like Cava, Crémant, Prosecco Brut, or Champagne.",
-      match: (w) => w.taste?.is_dry !== false,
+      description: "Dry sparkling wine (Cava, Crémant, Prosecco Brut, Champagne).",
+      match: (w) =>
+        w.taste?.is_dry === true ||
+        (w.taste?.is_dry == null && /\b(brut|extra\s*brut|sec|nature)\b/i.test(w.title || "")),
     },
     {
       id: "sweet",
       label: "Sweet",
-      description: "Fruity, noticeably sweet sparkling wines like Moscato d'Asti.",
+      description: "Sweet sparkling wine (Moscato d'Asti).",
       match: (w) => w.taste?.is_dry === false,
     },
   ],
@@ -161,7 +164,11 @@ export function isCocktail(w) {
 }
 
 export function isBoxContainer(w) {
-  return /\b(box|bib|tap|pak)\b/i.test(`${w.title || ""} ${w.size || ""}`);
+  const hay = `${w.title || ""} ${w.size || ""}`;
+  if (/\b(gift\s*box|black\s*box|collection\s*case|wooden|kist|cadeau|geschenk|owc)\b/i.test(hay)) {
+    return false;
+  }
+  return /\b(bag[\s-]*in[\s-]*box|bib|wijntap|tap|schenkpak|wijnbox)\b/i.test(hay);
 }
 
 export function isValidVolume(w) {
@@ -173,17 +180,21 @@ export function isValidVolume(w) {
   return false;
 }
 
+export function formatVolume(ml, isBox = false, fallbackSize = "") {
+  if (typeof ml === "number" && ml > 0) {
+    if (ml >= 1000) {
+      const l = ml / 1000;
+      const lStr = Number.isInteger(l) ? `${l} L` : `${Number(l.toFixed(2))} L`;
+      return isBox || ml >= 2000 ? `${lStr} box` : lStr;
+    }
+    return `${Math.round(ml)} ml`;
+  }
+  return fallbackSize ? String(fallbackSize).replace(/(\d),(\d)/g, "$1.$2") : "750 ml";
+}
+
 export function formatSizeBadge(w) {
   if (w.is_standard_75cl) return "";
-  const ml = w.volume_ml;
-  if (!ml) return w.size ? String(w.size) : "";
-  const isBox = isBoxContainer(w);
-  if (ml >= 1000) {
-    const l = ml / 1000;
-    const lStr = Number.isInteger(l) ? `${l}L` : `${Number(l.toFixed(2))}L`;
-    return isBox || ml >= 2000 ? `${lStr} box` : ml === 1500 ? "1.5L magnum" : lStr;
-  }
-  return `${ml}ml`;
+  return formatVolume(w.volume_ml, isBoxContainer(w), w.size);
 }
 
 export function isChartEligible(w) {
@@ -204,7 +215,7 @@ export function getBottleStyle(w) {
       return { id: def.id, label: def.label, description: def.description };
     }
   }
-  return { id: "other", label: "Standard", description: "Matched Vivino bottle." };
+  return { id: "unknown", label: "—", description: null };
 }
 
 export function formatOrigin(w) {
@@ -256,11 +267,11 @@ export function getAmsterdamToday() {
 }
 
 /**
- * Re-evaluate bonus start/end dates dynamically in Europe/Amsterdam time.
- * In `bonusMode === "next_week"`, bottles with an upcoming promo are evaluated at
- * their upcoming promo price so users can preview next week's value band directly.
+ * Re-evaluate offer start/end dates dynamically in Europe/Amsterdam time.
+ * In `dealView === "next_week"`, bottles with an upcoming offer are evaluated at
+ * their upcoming offer price.
  */
-export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode = "all") {
+export function resolveActivePricing(w, todayNl = getAmsterdamToday(), dealView = "all") {
   const regular = w.regular_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_was_eur : w.price_eur);
   const promo = w.promo_price_eur ?? (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_eur : w.card_price_eur ?? null);
   const start = w.bonus_start_date || null;
@@ -309,9 +320,7 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
     }
   }
 
-  // Filter out stale upcoming_bonus whose start_date has already arrived
   if (upcoming_bonus && upcoming_bonus.start_date && upcoming_bonus.start_date <= todayNl) {
-    // If today reached its start date and no active promo took over, promote it automatically
     if (!is_offer && upcoming_bonus.price_eur < regular - 0.001) {
       price_eur = upcoming_bonus.price_eur;
       price_was_eur = regular;
@@ -321,8 +330,7 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
     upcoming_bonus = null;
   }
 
-  // Next week preview mode: plot upcoming bonus bottles at their upcoming price
-  if (bonusMode === "next_week" && upcoming_bonus && upcoming_bonus.price_eur < regular - 0.001) {
+  if (dealView === "next_week" && upcoming_bonus && upcoming_bonus.price_eur < regular - 0.001) {
     price_eur = upcoming_bonus.price_eur;
     price_was_eur = regular;
     is_next_week_preview = true;
@@ -332,7 +340,6 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
   const is_multibuy = Boolean(multibuy_desc);
   const has_this_week_deal = is_offer || is_multibuy;
 
-  // Normalize non-standard containers (375ml, 1.5L, 3L box) onto € per 750ml bottle equivalent
   const volMl = w.volume_ml;
   const isNonStd = !w.is_standard_75cl && typeof volMl === "number" && volMl > 0;
   const normFactor = isNonStd ? 750 / volMl : 1;
@@ -374,11 +381,6 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
   };
 }
 
-/**
- * Collapse duplicate bottles across selected stores by vivino_wine_id, keeping
- * the cheapest store listing as the primary point and attaching `otherStores`
- * so overlapping bottles never duplicate chart dots or table rows.
- */
 function deduplicateByVivino(rows) {
   const byWid = new Map();
   const passthrough = [];
@@ -388,7 +390,6 @@ function deduplicateByVivino(rows) {
       passthrough.push({ ...w, otherStores: [] });
       continue;
     }
-    // Keep standard 75cl bottles separate from boxes/magnums/half-bottles so a 3L box never erases a 75cl bottle
     const key = `${w.wine_type}:${w.vivino_wine_id}:${w.is_standard_75cl ? "75cl" : "alt"}`;
     if (!byWid.has(key)) byWid.set(key, []);
     byWid.get(key).push(w);
@@ -400,14 +401,14 @@ function deduplicateByVivino(rows) {
       out.push({ ...group[0], otherStores: [] });
       continue;
     }
-    // Keep best listing per distinct store first (avoid same-store duplicate SKUs)
     const perStore = new Map();
     for (const item of group) {
       const prev = perStore.get(item.store);
       if (
         !prev ||
         item.price_eur < prev.price_eur - 0.001 ||
-        (Math.abs(item.price_eur - prev.price_eur) <= 0.001 && item.is_offer && !prev.is_offer)
+        (Math.abs(item.price_eur - prev.price_eur) <= 0.001 && item.is_offer && !prev.is_offer) ||
+        (Math.abs(item.price_eur - prev.price_eur) <= 0.001 && item.ah_sku && !prev.ah_sku)
       ) {
         perStore.set(item.store, item);
       }
@@ -435,22 +436,17 @@ function deduplicateByVivino(rows) {
   return out;
 }
 
-/**
- * Compute the complete derived view model from raw wines + UI filter state.
- */
-export function computeViewModel(allWines, state) {
+export function computeViewModel(state) {
+  const allWines = state.catalog.wines;
   const todayNl = getAmsterdamToday();
-  const bonusMode = state.bonusMode || "all";
-  const selectedStores = state.stores instanceof Set && state.stores.size > 0
-    ? state.stores
-    : new Set(DEFAULT_STORE_IDS);
+  const dealView = state.dealView || "all";
+  const selectedStores = state.selectedStores;
 
   const hasHighEndStores = [...selectedStores].some((id) => getStoreMeta(id).group !== "supermarket");
   const axisCap = hasHighEndStores ? LOG_MAX_PRICE : SUPERMARKET_MAX_PRICE;
 
-  const resolvedAll = allWines.map((w) => resolveActivePricing(w, todayNl, bonusMode));
+  const resolvedAll = allWines.map((w) => resolveActivePricing(w, todayNl, dealView));
 
-  // Count eligible wines per store (in active wineType) for the store toggle pills
   const storeCounts = Object.fromEntries(ALL_STORE_IDS.map((id) => [id, 0]));
   for (const w of resolvedAll) {
     if (!isChartEligible(w)) continue;
@@ -458,7 +454,6 @@ export function computeViewModel(allWines, state) {
     if (storeCounts[w.store] !== undefined) storeCounts[w.store] += 1;
   }
 
-  // Filter to selected stores and deduplicate overlaps per wineType
   const storeScoped = resolvedAll.filter((w) => isChartEligible(w) && selectedStores.has(w.store));
   const dedupedAllTypes = deduplicateByVivino(storeScoped);
 
@@ -481,7 +476,6 @@ export function computeViewModel(allWines, state) {
     .filter((w) => activeStyleDef.match(w))
     .sort((a, b) => a.price_eur - b.price_eur || b.rating - a.rating || (b.ratings_count || 0) - (a.ratings_count || 0));
 
-  // Upper Pareto envelope F(p) = max rating among universe wines with price <= p
   const frontier = [];
   let maxR = -Infinity;
   for (const w of universe) {
@@ -501,32 +495,49 @@ export function computeViewModel(allWines, state) {
   };
 
   const maxUniversePrice = universe.length
-    ? Math.max(40, Math.min(axisCap, Math.ceil(universe[universe.length - 1].price_eur * 1.08)))
+    ? Math.max(40, Math.ceil(universe[universe.length - 1].price_eur * 1.08))
     : 50;
-  const isUnboundedMax = state.maxPrice >= maxUniversePrice - 0.5 || state.maxPrice >= LOG_MAX_PRICE - 0.5;
 
-  const bonusCounts = { this_week: 0, next_week: 0 };
+  const effMin = state.priceRange.min == null ? LOG_MIN_PRICE : state.priceRange.min;
+  const effMax = state.priceRange.max == null ? maxUniversePrice : state.priceRange.max;
+  const isUnboundedMin = state.priceRange.min == null;
+  const isUnboundedMax = state.priceRange.max == null || effMax >= maxUniversePrice - 0.5;
+
+  const dealCounts = { on_offer: 0, next_week: 0 };
+  let nextWeekStartDate = null;
 
   const stackSeen = new Map();
   const points = universe.map((w) => {
     const top = frontierAt(w.price_eur);
     const gap = +(top - w.rating).toFixed(2);
     const inBand = gap <= BAND_EPS + 1e-9;
-    const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && (isUnboundedMax || w.price_eur <= state.maxPrice + 1e-9);
+    const upperBudgetPrice = Math.max(w.price_eur, w.checkout_price_eur ?? w.price_eur);
+    const inPriceWindow =
+      (isUnboundedMin || w.price_eur >= effMin - 1e-9) &&
+      (isUnboundedMax || upperBudgetPrice <= effMax + 1e-9);
 
-    if (w.has_this_week_deal && inBand && inPriceWindow) bonusCounts.this_week += 1;
-    if (w.upcoming_bonus) bonusCounts.next_week += 1;
+    if (w.has_this_week_deal && inBand) dealCounts.on_offer += 1;
+    if (w.upcoming_bonus) {
+      dealCounts.next_week += 1;
+      if (!nextWeekStartDate || (w.upcoming_bonus.start_date && w.upcoming_bonus.start_date < nextWeekStartDate)) {
+        nextWeekStartDate = w.upcoming_bonus.start_date;
+      }
+    }
 
-    const matchesBonus =
-      bonusMode === "all"
+    const matchesDeal =
+      dealView === "all"
         ? true
-        : bonusMode === "this_week"
+        : dealView === "on_offer"
           ? w.has_this_week_deal
           : w.is_next_week_preview;
 
-    // In next_week mode, show all upcoming deals in price window (even if slightly below frontier)
-    // when none sit inside the 0.15★ band, or keep band consistency:
-    const inSelection = (bonusMode === "next_week" ? matchesBonus && inPriceWindow : inBand && inPriceWindow && matchesBonus);
+    // Consistent rule across all modes: top-value band + price window + deal filter
+    // (In next_week preview, show all upcoming offers inside the price window so users
+    // can inspect every upcoming deal clearly, with a preview notice explaining why.)
+    const inSelection =
+      dealView === "next_week"
+        ? matchesDeal && inPriceWindow
+        : inBand && inPriceWindow && matchesDeal;
 
     const bucketKey = `${Math.round(w.price_eur * 4)}_${w.rating.toFixed(1)}`;
     const stackIndex = stackSeen.get(bucketKey) || 0;
@@ -538,7 +549,7 @@ export function computeViewModel(allWines, state) {
       gap,
       inBand,
       inPriceWindow,
-      matchesBonus,
+      matchesDeal,
       inSelection,
       stackIndex,
       styleInfo: getBottleStyle(w),
@@ -557,29 +568,19 @@ export function computeViewModel(allWines, state) {
 
   const bandPoints = points.filter((p) => p.inBand);
 
-  // Per-store best bottle & count in current selection (answers "which supermarket wins for the money")
-  const storeSelectionCounts = Object.fromEntries(ALL_STORE_IDS.map((id) => [id, 0]));
-  const storeBestInWindow = new Map();
-  for (const p of points) {
-    if (p.inSelection) {
-      storeSelectionCounts[p.store] = (storeSelectionCounts[p.store] || 0) + 1;
-      const prev = storeBestInWindow.get(p.store);
-      if (
-        !prev ||
-        p.rating > prev.rating ||
-        (p.rating === prev.rating && p.price_eur < prev.price_eur)
-      ) {
-        storeBestInWindow.set(p.store, p);
-      }
+  let dominatedBy = null;
+  if (!tableRows.length && dealView === "all" && frontier.length && !isUnboundedMin) {
+    const cheaperWinners = frontier.filter((f) => f.price_eur < effMin - 1e-9);
+    if (cheaperWinners.length) {
+      dominatedBy = cheaperWinners[cheaperWinners.length - 1];
     }
   }
 
   return {
     countsByType,
     storeCounts,
-    storeSelectionCounts,
-    storeBestInWindow,
-    bonusCounts,
+    dealCounts,
+    nextWeekStartDate,
     styleDefs,
     styleCounts,
     activeStyleDef,
@@ -587,8 +588,13 @@ export function computeViewModel(allWines, state) {
     frontier,
     frontierAt,
     bandPoints,
+    dominatedBy,
     tableRows,
     maxUniversePrice,
+    effMin,
+    effMax,
+    isUnboundedMin,
+    isUnboundedMax,
   };
 }
 
@@ -617,6 +623,22 @@ export function searchAllWines(allWines, query) {
     const matchedBonus = w.match_status === "matched" ? 1 : 0;
     scored.push({ w, score: titleHit + matchedBonus, votes: w.ratings_count || 0 });
   }
-  scored.sort((a, b) => b.score - a.score || b.votes - a.votes || a.w.price_eur - b.w.price_eur);
-  return scored.slice(0, 12).map((s) => s.w);
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.votes - a.votes ||
+      a.w.price_eur - b.w.price_eur ||
+      (b.w.ah_sku ? 1 : 0) - (a.w.ah_sku ? 1 : 0)
+  );
+  const deduped = [];
+  const seen = new Set();
+  for (const item of scored) {
+    const w = item.w;
+    const key = `${w.store}:${w.vivino_wine_id || (w.title || "").toLowerCase().trim()}:${w.volume_ml || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(w);
+    if (deduped.length >= 12) break;
+  }
+  return deduped;
 }

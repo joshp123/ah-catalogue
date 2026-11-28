@@ -267,6 +267,9 @@ def fetch_dirckiii_wines(include_fortified: bool = True) -> tuple[list[dict[str,
 
         size = extract_size_from_title(title)
         vol_ml, is_multipack = parse_volume_ml(size, title)
+        if vol_ml is None and not is_multipack and not re.search(r"\b(mini|piccolo|magnum|jeroboam|box|bib|tap|pak)\b", title, re.I):
+            vol_ml = 750
+            size = "75 cl"
         is_standard_75cl = bool(vol_ml is not None and 700 <= vol_ml <= 760 and not is_multipack)
         price_per_75cl = round(final_price * 750.0 / vol_ml, 2) if vol_ml else None
         is_af = detect_alcohol_free(title, subcats)

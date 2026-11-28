@@ -567,6 +567,7 @@ def fetch_aldi_wines(
     delay: float = 0.05,
     include_fortified: bool = True,
     skip_hamersma: bool = False,
+    include_hamersma_only: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Pull complete Aldi NL wine catalogue from aldi.nl + De Grote Hamersma."""
     today_nl = amsterdam_today()
@@ -707,7 +708,7 @@ def fetch_aldi_wines(
                 h_rec["in_online_catalogue"] = False
                 hamersma_only_records.append(h_rec)
 
-    merged = aldi_records + hamersma_only_records
+    merged = aldi_records + (hamersma_only_records if include_hamersma_only else [])
     merged.sort(
         key=lambda r: (
             1 if r.get("in_online_catalogue") else 0,
@@ -744,6 +745,7 @@ def main() -> None:
     p.add_argument("--delay", type=float, default=0.05, help="Per-request polite delay in seconds")
     p.add_argument("--no-fortified", action="store_true", help="Skip Port/Sherry/Vermouth from Mixdranken")
     p.add_argument("--skip-hamersma", action="store_true", help="Skip De Grote Hamersma enrichment")
+    p.add_argument("--include-hamersma-only", action="store_true", help="Include Hamersma reviews not on live aldi.nl")
     args = p.parse_args()
 
     conn = connect_store_db(args.db) if args.db else None
@@ -754,6 +756,7 @@ def main() -> None:
             delay=args.delay,
             include_fortified=not args.no_fortified,
             skip_hamersma=args.skip_hamersma,
+            include_hamersma_only=args.include_hamersma_only,
         )
         obs_added = 0
         if conn and run_id is not None:
