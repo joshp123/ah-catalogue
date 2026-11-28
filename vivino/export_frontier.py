@@ -30,6 +30,47 @@ BAND_DELTA = 0.15
 RATING_FLOOR = 3.5
 
 
+DUTCH_COUNTRIES = {
+    "italië": "Italy",
+    "frankrijk": "France",
+    "spanje": "Spain",
+    "duitsland": "Germany",
+    "argentinië": "Argentina",
+    "chili": "Chile",
+    "zuid-afrika": "South Africa",
+    "australië": "Australia",
+    "nieuw-zeeland": "New Zealand",
+    "oostenrijk": "Austria",
+    "verenigde staten": "United States",
+    "portugal": "Portugal",
+    "griekenland": "Greece",
+    "hongarije": "Hungary",
+    "roemenië": "Romania",
+    "bulgarije": "Bulgaria",
+    "moldavië": "Moldova",
+    "georgië": "Georgia",
+    "kroatië": "Croatia",
+    "slovenië": "Slovenia",
+    "zwitserland": "Switzerland",
+    "nederland": "Netherlands",
+    "belgië": "Belgium",
+    "luxemburg": "Luxembourg",
+    "engeland": "United Kingdom",
+    "verenigd koninkrijk": "United Kingdom",
+    "libanon": "Lebanon",
+    "israël": "Israel",
+    "uruguay": "Uruguay",
+    "brazilië": "Brazil",
+}
+
+
+def normalize_country(val: str | None) -> str | None:
+    if not val:
+        return None
+    s = str(val).strip()
+    return DUTCH_COUNTRIES.get(s.lower(), s)
+
+
 def amsterdam_today() -> str:
     return dt.datetime.now(ZoneInfo("Europe/Amsterdam")).strftime("%Y-%m-%d")
 
@@ -337,7 +378,7 @@ def main() -> None:
             "vivino_name": c.get("vivino_name"),
             "winery": c.get("vivino_winery"),
             "region": raw.get("region"),
-            "country": raw.get("country"),
+            "country": normalize_country(raw.get("country")),
             "grape": raw.get("grape"),
             "rating": rating,
             "ratings_count": int(rcount) if rcount else 0,

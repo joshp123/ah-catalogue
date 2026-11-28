@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T22:02:19Z",
+  "generated_at": "2026-11-28T22:35:04Z",
   "total_active_skus": 23127,
   "total_matched_eligible": 17425,
   "total_distinct_rated": 12563,
@@ -28,8 +28,8 @@
   "supermarket_type_totals": {
     "sparkling": 288,
     "rose": 217,
-    "white": 1013,
-    "red": 1455
+    "red": 1455,
+    "white": 1013
   },
   "store_eligible_counts": {
     "sparkling": {
@@ -76,28 +76,6 @@
       "wijnbeurs": 6,
       "wijnvoordeel": 4
     },
-    "white": {
-      "ah": 160,
-      "aldi": 39,
-      "bovino": 2866,
-      "colaris": 253,
-      "dekamarkt": 46,
-      "dirckiii": 50,
-      "dirk": 28,
-      "gall": 479,
-      "hanos": 686,
-      "hoogvliet": 59,
-      "jumbo": 91,
-      "lidl": 43,
-      "mitra": 85,
-      "okhuysen": 370,
-      "picnic": 65,
-      "plus": 85,
-      "valkwijn": 513,
-      "vomar": 35,
-      "wijnbeurs": 56,
-      "wijnvoordeel": 33
-    },
     "red": {
       "ah": 155,
       "aldi": 46,
@@ -119,6 +97,28 @@
       "vomar": 28,
       "wijnbeurs": 86,
       "wijnvoordeel": 67
+    },
+    "white": {
+      "ah": 160,
+      "aldi": 39,
+      "bovino": 2866,
+      "colaris": 253,
+      "dekamarkt": 46,
+      "dirckiii": 50,
+      "dirk": 28,
+      "gall": 479,
+      "hanos": 686,
+      "hoogvliet": 59,
+      "jumbo": 91,
+      "lidl": 43,
+      "mitra": 85,
+      "okhuysen": 370,
+      "picnic": 65,
+      "plus": 85,
+      "valkwijn": 513,
+      "vomar": 35,
+      "wijnbeurs": 56,
+      "wijnvoordeel": 33
     }
   },
   "extra_store_counts": {
@@ -144,17 +144,6 @@
       "wijnbeurs": 6,
       "wijnvoordeel": 4
     },
-    "white": {
-      "bovino": 2866,
-      "colaris": 253,
-      "dirckiii": 50,
-      "hanos": 686,
-      "mitra": 85,
-      "okhuysen": 370,
-      "valkwijn": 513,
-      "wijnbeurs": 56,
-      "wijnvoordeel": 33
-    },
     "red": {
       "bovino": 3701,
       "colaris": 770,
@@ -165,6 +154,17 @@
       "valkwijn": 677,
       "wijnbeurs": 86,
       "wijnvoordeel": 67
+    },
+    "white": {
+      "bovino": 2866,
+      "colaris": 253,
+      "dirckiii": 50,
+      "hanos": 686,
+      "mitra": 85,
+      "okhuysen": 370,
+      "valkwijn": 513,
+      "wijnbeurs": 56,
+      "wijnvoordeel": 33
     }
   },
   "frontier_skus": 384,

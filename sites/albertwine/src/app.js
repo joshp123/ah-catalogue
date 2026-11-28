@@ -78,7 +78,7 @@ function bottleImgHtml(url) {
     `<span class="bottle-thumb">` +
     BOTTLE_SILHOUETTE_SVG +
     `<img class="bottle-img" src="${escapeHtml(safe)}" alt="" loading="lazy" referrerpolicy="no-referrer" ` +
-    `onload="if(this.naturalWidth>1){this.classList.add('is-loaded');if(this.previousElementSibling)this.previousElementSibling.hidden=true;}" ` +
+    `onload="if(this.naturalWidth>1){if(this.naturalWidth/this.naturalHeight>1.05)this.classList.add('is-wide');this.classList.add('is-loaded');if(this.previousElementSibling)this.previousElementSibling.remove();}" ` +
     `onerror="this.remove();" />` +
     `</span>`
   );
@@ -849,9 +849,10 @@ function buildPriceHtml(w, compact = false) {
 
   if (w.is_multibuy && w.multibuy_desc) {
     const tag = `<span class="neutral-tag">${escapeHtml(w.multibuy_desc)}</span>`;
-    const effNote = w.multibuy_effective_unit_eur
-      ? `€${w.multibuy_effective_unit_eur.toFixed(2)} each`
-      : "";
+    const effNote =
+      w.multibuy_effective_unit_eur && !String(w.multibuy_desc).includes("€")
+        ? `€${w.multibuy_effective_unit_eur.toFixed(2)} each`
+        : "";
     if (compact) {
       return `
         <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
@@ -1353,7 +1354,7 @@ function renderDetailDrawer(vm) {
           ? `€${w.price_eur.toFixed(2)} Bonus (was €${w.price_was_eur.toFixed(2)}, online only)`
           : `€${w.price_eur.toFixed(2)} Bonus (was €${w.price_was_eur.toFixed(2)})`
         : w.is_multibuy && w.multibuy_desc
-          ? `€${w.price_eur.toFixed(2)} single (${w.multibuy_desc}${w.multibuy_effective_unit_eur ? `, €${w.multibuy_effective_unit_eur.toFixed(2)} each` : ""})`
+          ? `€${w.price_eur.toFixed(2)} single (${w.multibuy_desc}${w.multibuy_effective_unit_eur && !String(w.multibuy_desc).includes("€") ? `, €${w.multibuy_effective_unit_eur.toFixed(2)} each` : ""})`
           : w.card_price_eur
             ? `€${w.price_eur.toFixed(2)} (€${w.card_price_eur.toFixed(2)} with Gall card)`
             : w.upcoming_bonus

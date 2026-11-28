@@ -1275,34 +1275,40 @@ input {
 
 .bottle-thumb {
   position: relative;
-  width: 28px;
-  height: 48px;
+  width: 36px;
+  height: 52px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .bottle-silhouette {
-  width: 100%;
-  height: 100%;
+  width: 28px;
+  height: 48px;
   color: var(--bottle-placeholder);
   display: block;
 }
 
-.bottle-silhouette[hidden] {
-  display: none;
-}
-
 .bottle-img {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   height: 100%;
+  width: auto;
+  max-width: none;
   object-fit: contain;
   display: block;
   opacity: 0;
   mix-blend-mode: multiply;
+}
+
+.bottle-img.is-wide {
+  width: 100%;
+  height: auto;
+  max-height: 100%;
 }
 
 .bottle-img.is-loaded {
@@ -1824,8 +1830,9 @@ body.has-basket-dock .page {
 }
 
 .drawer-hero img {
-  width: 52px;
   height: 104px;
+  width: auto;
+  max-width: 96px;
   object-fit: contain;
   flex-shrink: 0;
   mix-blend-mode: multiply;
@@ -2307,8 +2314,8 @@ body.has-basket-dock .page {
 
   .m-row .bottle-thumb {
     grid-row: 1 / 4;
-    width: 26px;
-    height: 52px;
+    width: 34px;
+    height: 54px;
   }
 
   .m-right {
