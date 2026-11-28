@@ -930,24 +930,24 @@ function renderTableAndMobile(vm) {
     tr.addEventListener("click", () => openDrawer(b, vm));
     tbody.appendChild(tr);
 
-    const card = el("article", `m-card${hlClass ? ` ${hlClass}` : ""}`);
-    card.dataset.bid = String(b.bid);
+    const mr = el("article", `m-row${hlClass ? ` ${hlClass}` : ""}`);
+    mr.dataset.bid = String(b.bid);
 
-    const top = el("div", "m-card-top");
-    const body = el("div", "m-card-body");
-    body.append(
-      el("div", "wine-name", b.display_name),
-      makeMetaRow([b.style, abvStr], "wine-origin"),
-      makeMetaRow([`${sm.shortLabel}${storeCount > 1 ? ` +${storeCount - 1}` : ""}`, formatReviewsShort(b.ratings_count)], "m-card-meta")
-    );
-    const right = el("div", "m-card-rating");
+    const headCol = document.createElement("div");
+    headCol.append(el("div", "wine-name", b.display_name), makeMetaRow([b.style, abvStr], "wine-origin"));
+
+    const right = el("div", "m-right");
     const mrRating = el("div", "rating-main", b.rating.toFixed(2));
     mrRating.appendChild(el("span", "rating-star", "★"));
     right.append(mrRating, el("div", "rating-sub", `${vm.meta.fmt(p.x)}${vm.meta.suffix}`));
-    top.append(makeBottleThumb(b.image_url, b.display_name), body, right);
 
-    const foot = el("div", "m-card-foot");
-    const priceWrap = el("div", "m-card-price");
+    const metaRow = el("div", "m-meta");
+    metaRow.appendChild(el("span", "m-meta-shop", sm.shortLabel));
+    if (alsoTxt) metaRow.appendChild(el("span", "m-meta-also", alsoTxt));
+    metaRow.appendChild(el("span", "", `${formatReviewsShort(b.ratings_count)} reviews`));
+
+    const foot = el("div", "m-foot");
+    const priceWrap = el("div", "m-price-wrap");
     appendMobilePack(priceWrap, bp, sym);
     foot.appendChild(priceWrap);
     if (bp.url) {
@@ -959,9 +959,9 @@ function renderTableAndMobile(vm) {
       foot.appendChild(ma);
     }
 
-    card.append(top, foot);
-    card.addEventListener("click", () => openDrawer(b, vm));
-    mlist.appendChild(card);
+    mr.append(makeBottleThumb(b.image_url, b.display_name), headCol, right, metaRow, foot);
+    mr.addEventListener("click", () => openDrawer(b, vm));
+    mlist.appendChild(mr);
   }
 }
 
@@ -975,22 +975,32 @@ function openClusterSheet(items) {
     return;
   }
   state.clusterItems = items;
-  $("cluster-sheet-title").textContent = `${items.length} beers`;
+  const lead = items[0];
+  $("cluster-sheet-title").textContent =
+    `${items.length} beers at ${lastVm.meta.fmt(lead.x)}${lastVm.meta.suffix} (${lead.y.toFixed(2)}★)`;
   const list = $("cluster-sheet-list");
   list.textContent = "";
   for (const pt of items) {
     const sm = getStoreMeta(pt.bp.store);
-    const btn = el("button", "cluster-sheet-item");
+    const btn = el("button", "cluster-item");
     btn.type = "button";
-    const info = el("div", "cluster-sheet-info");
+    const info = el("div", "cluster-item-main");
     info.append(
-      el("div", "cluster-sheet-name", pt.b.display_name),
+      el("div", "search-item-title", pt.b.display_name),
       makeMetaRow(
-        [sm.shortLabel, pt.bp.pack_label, `${lastVm.meta.fmt(pt.x)}${lastVm.meta.suffix}`, `${pt.y.toFixed(2)}★`],
-        "cluster-sheet-meta"
+        [sm.shortLabel, pt.bp.pack_label, `${pt.y.toFixed(2)}★ (${formatReviewsShort(pt.b.ratings_count)})`],
+        "search-item-sub"
       )
     );
-    btn.append(makeBottleThumb(pt.b.image_url, pt.b.display_name), info);
+    const right = el("div", "search-item-right");
+    right.appendChild(el("div", "", `${lastVm.meta.fmt(pt.x)}${lastVm.meta.suffix}`));
+    if (pt.bp.price_was_eur) {
+      const pill = dealPillInfo(pt.bp);
+      const pillWrap = document.createElement("div");
+      pillWrap.appendChild(el("span", pill.cls, pill.txt));
+      right.appendChild(pillWrap);
+    }
+    btn.append(makeBottleThumb(pt.b.image_url, pt.b.display_name), info, right);
     btn.addEventListener("click", () => {
       $("cluster-sheet-panel").hidden = true;
       state.clusterItems = null;

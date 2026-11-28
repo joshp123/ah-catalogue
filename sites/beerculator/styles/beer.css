@@ -259,7 +259,9 @@
   }
 
   .filter-bar-beer .picker-trigger {
+    display: inline-flex;
     width: 100%;
+    min-width: 0;
     justify-content: space-between;
   }
 
