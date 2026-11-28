@@ -43,9 +43,20 @@
         <span class="style-label">Style:</span>
         <div class="style-chips" id="style-chips" role="group" aria-label="Wine taste style"></div>
       </div>
-      <div class="store-chips-wrap">
+      <div class="store-picker" id="store-picker">
         <span class="style-label">Stores:</span>
-        <div class="store-chips" id="store-chips" role="group" aria-label="Supermarkets"></div>
+        <button
+          type="button"
+          class="store-dropdown-btn"
+          id="store-dropdown-btn"
+          aria-expanded="false"
+          aria-haspopup="true"
+          aria-controls="store-dropdown-panel"
+        >
+          <span class="store-dropdown-label" id="store-dropdown-label">Supermarkets (9)</span>
+          <span class="store-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="store-dropdown-panel" id="store-dropdown-panel" role="dialog" aria-label="Choose stores" hidden></div>
       </div>
     </div>
 
@@ -68,12 +79,12 @@
           <div class="range-inputs" aria-label="Custom price range in euros">
             <label class="euro-field">
               <span>€</span>
-              <input type="number" id="min-price-input" min="2" max="75" step="1" aria-label="Minimum price in euros" />
+              <input type="number" id="min-price-input" min="2" max="250" step="1" aria-label="Minimum price in euros" />
             </label>
             <span class="range-sep">to</span>
             <label class="euro-field">
               <span>€</span>
-              <input type="number" id="max-price-input" min="3" max="75" step="1" aria-label="Maximum price in euros" />
+              <input type="number" id="max-price-input" min="3" max="250" step="1" aria-label="Maximum price in euros" />
             </label>
           </div>
           <div class="bonus-actions" id="bonus-group" role="group" aria-label="Bonus filter">

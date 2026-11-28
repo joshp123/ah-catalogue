@@ -11,9 +11,11 @@
 
 import {
   ALL_STORE_IDS,
+  DEFAULT_STORE_IDS,
   LOG_MAX_PRICE,
   LOG_MIN_PRICE,
   PRICE_PRESETS,
+  STORE_GROUPS,
   STORES,
   WINE_TYPES,
   computeViewModel,
@@ -23,6 +25,7 @@ import {
   formatReviewsShort,
   formatStore,
   getStoreMeta,
+  isValidVolume,
   resolveActivePricing,
   searchAllWines,
 } from "./core.js";
@@ -31,9 +34,9 @@ import { createBandChart } from "./chart.js";
 const state = {
   wineType: "red",
   styleFilter: "all",
-  stores: new Set(ALL_STORE_IDS),
+  stores: new Set(DEFAULT_STORE_IDS),
   bonusMode: "all", // "all" | "this_week" | "next_week"
-  minPrice: 7,
+  minPrice: 8,
   maxPrice: 15,
   sortBy: "rating",
   hoveredSku: null,
@@ -44,8 +47,37 @@ const state = {
 };
 
 let allWines = [];
+let extraWinesLoaded = false;
+let extraWinesPromise = null;
+let summaryMeta = null;
 let lastVm = null;
 let chart = null;
+
+async function ensureExtraWinesLoaded() {
+  if (extraWinesLoaded) return;
+  if (!extraWinesPromise) {
+    extraWinesPromise = fetch("./data/wines-extra.json")
+      .then((res) => (res.ok ? res.json() : { wines: [] }))
+      .then((data) => {
+        const extra = data.wines || [];
+        if (extra.length) {
+          allWines = [...allWines, ...extra];
+        }
+        extraWinesLoaded = true;
+      })
+      .catch(() => {
+        extraWinesPromise = null;
+      });
+  }
+  await extraWinesPromise;
+}
+
+function needsExtraStores(storeSet) {
+  for (const id of storeSet) {
+    if (getStoreMeta(id).group !== "supermarket") return true;
+  }
+  return false;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -59,7 +91,7 @@ function formatPriceRange(minP, maxP, maxUniverse) {
 function matchingPresetId(minP, maxP, maxUniverse) {
   if (minP <= LOG_MIN_PRICE + 0.1 && maxP >= maxUniverse - 0.5) return "all";
   if (minP <= LOG_MIN_PRICE + 0.1 && Math.abs(maxP - 8) < 0.2) return "under8";
-  if (Math.abs(minP - 7) < 0.2 && Math.abs(maxP - 15) < 0.2) return "sweet";
+  if (Math.abs(minP - 8) < 0.2 && Math.abs(maxP - 15) < 0.2) return "sweet";
   if (Math.abs(minP - 15) < 0.2 && maxP >= maxUniverse - 0.5) return "over15";
   return null;
 }
@@ -135,31 +167,153 @@ function renderStyleChips(vm) {
   }
 }
 
-function renderStoreChips(vm) {
-  const wrap = $("store-chips");
-  wrap.innerHTML = "";
-  for (const s of STORES) {
-    const active = state.stores.has(s.id);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `store-chip${active ? " active" : ""}`;
-    btn.setAttribute("aria-pressed", String(active));
-    btn.title = `${s.label} (${vm.storeCounts[s.id] || 0} matched ${state.wineType} wines)`;
-    btn.innerHTML = `<span class="store-dot" style="background:${s.color}"></span><span>${s.shortLabel}</span>`;
-    btn.addEventListener("click", () => {
-      if (state.stores.has(s.id)) {
-        if (state.stores.size === 1) {
-          // Clicking the sole remaining store resets back to all stores
-          state.stores = new Set(ALL_STORE_IDS);
-        } else {
-          state.stores.delete(s.id);
-        }
+function formatStoreTriggerLabel(availableIds) {
+  const activeAvail = availableIds.filter((id) => state.stores.has(id));
+  const superAvail = STORES.filter((s) => s.group === "supermarket" && availableIds.includes(s.id)).map((s) => s.id);
+  const allSuperOn = superAvail.length > 0 && superAvail.every((id) => state.stores.has(id));
+  const extras = activeAvail.filter((id) => getStoreMeta(id).group !== "supermarket");
+
+  if (activeAvail.length === availableIds.length && availableIds.length > 0) {
+    return `All stores (${activeAvail.length})`;
+  }
+  if (allSuperOn && extras.length === 0) {
+    return `Supermarkets (${superAvail.length})`;
+  }
+  if (allSuperOn && extras.length === 1) {
+    return `Supermarkets + ${getStoreMeta(extras[0]).shortLabel}`;
+  }
+  if (allSuperOn && extras.length > 1) {
+    return `Supermarkets + ${extras.length} more`;
+  }
+  if (activeAvail.length <= 2) {
+    return activeAvail.map((id) => getStoreMeta(id).shortLabel).join(", ") || "Select stores";
+  }
+  return `${activeAvail.length} stores`;
+}
+
+function renderStoreDropdown(vm) {
+  const panel = $("store-dropdown-panel");
+  const labelEl = $("store-dropdown-label");
+  const summaryByStore = summaryMeta?.by_store || {};
+  const extraCountsForType = summaryMeta?.extra_store_counts?.[state.wineType] || {};
+  const presentStores = new Set([...allWines.map((w) => w.store), ...Object.keys(summaryByStore)]);
+  const availableStores = STORES.filter((s) => presentStores.has(s.id));
+  const availableIds = availableStores.map((s) => s.id);
+
+  labelEl.textContent = formatStoreTriggerLabel(availableIds);
+
+  // Preserve keyboard focus if user is currently toggling a checkbox inside the panel
+  const focusedStoreId =
+    document.activeElement?.closest?.(".store-dd-opt")?.dataset?.storeId || null;
+
+  panel.innerHTML = "";
+
+  // Mobile sheet header (hidden on desktop)
+  const sheetHead = document.createElement("div");
+  sheetHead.className = "store-dd-sheet-head";
+  sheetHead.innerHTML = `<span class="store-dd-sheet-title">Choose stores</span>`;
+  const doneBtn = document.createElement("button");
+  doneBtn.type = "button";
+  doneBtn.className = "store-dd-done-btn";
+  doneBtn.textContent = "Done";
+  doneBtn.addEventListener("click", () => setStoreDropdownOpen(false));
+  sheetHead.appendChild(doneBtn);
+  panel.appendChild(sheetHead);
+
+  // Quick presets row
+  const presetsRow = document.createElement("div");
+  presetsRow.className = "store-dd-presets";
+  const superBtn = document.createElement("button");
+  superBtn.type = "button";
+  superBtn.className = "store-dd-preset-btn";
+  superBtn.textContent = "Supermarkets only";
+  superBtn.addEventListener("click", () => {
+    state.stores = new Set(availableStores.filter((s) => s.group === "supermarket").map((s) => s.id));
+    render({ rebuildChart: true });
+  });
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "store-dd-preset-btn";
+  allBtn.textContent = "Select all";
+  allBtn.addEventListener("click", async () => {
+    state.stores = new Set(availableIds);
+    await ensureExtraWinesLoaded();
+    render({ rebuildChart: true });
+  });
+  presetsRow.append(superBtn, allBtn);
+  panel.appendChild(presetsRow);
+
+  const body = document.createElement("div");
+  body.className = "store-dd-body";
+
+  for (const grp of STORE_GROUPS) {
+    const grpStores = availableStores.filter((s) => s.group === grp.id);
+    if (!grpStores.length) continue;
+
+    const section = document.createElement("div");
+    section.className = "store-dd-group";
+
+    const head = document.createElement("div");
+    head.className = "store-dd-group-head";
+    const grpAllOn = grpStores.every((s) => state.stores.has(s.id));
+    head.innerHTML = `<span class="store-dd-group-title">${grp.label}</span>`;
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "store-dd-group-toggle";
+    toggleBtn.textContent = grpAllOn ? "None" : "All";
+    toggleBtn.addEventListener("click", async () => {
+      if (grpAllOn) {
+        const remaining = [...state.stores].filter((id) => !grpStores.some((s) => s.id === id));
+        if (remaining.length === 0) return;
+        state.stores = new Set(remaining);
       } else {
-        state.stores.add(s.id);
+        for (const s of grpStores) state.stores.add(s.id);
+        if (needsExtraStores(state.stores)) await ensureExtraWinesLoaded();
       }
       render({ rebuildChart: true });
     });
-    wrap.appendChild(btn);
+    head.appendChild(toggleBtn);
+    section.appendChild(head);
+
+    const list = document.createElement("div");
+    list.className = "store-dd-list";
+    for (const s of grpStores) {
+      const checked = state.stores.has(s.id);
+      const cnt = extraWinesLoaded || s.group === "supermarket"
+        ? (vm.storeCounts[s.id] || 0)
+        : (extraCountsForType[s.id] ?? vm.storeCounts[s.id] ?? 0);
+      const row = document.createElement("label");
+      row.className = `store-dd-opt${checked ? " is-checked" : ""}`;
+      row.dataset.storeId = s.id;
+      row.innerHTML = `
+        <input type="checkbox" ${checked ? "checked" : ""} />
+        <span class="store-dot" style="background:${s.color}"></span>
+        <span class="store-dd-name">${s.label}</span>
+        <span class="store-dd-count">${cnt}</span>
+      `;
+      const cb = row.querySelector("input");
+      cb.addEventListener("change", async () => {
+        if (cb.checked) {
+          state.stores.add(s.id);
+          if (s.group !== "supermarket") await ensureExtraWinesLoaded();
+        } else {
+          if (state.stores.size <= 1) {
+            cb.checked = true;
+            return;
+          }
+          state.stores.delete(s.id);
+        }
+        render({ rebuildChart: true });
+      });
+      list.appendChild(row);
+    }
+    section.appendChild(list);
+    body.appendChild(section);
+  }
+  panel.appendChild(body);
+
+  if (focusedStoreId) {
+    panel.querySelector(`.store-dd-opt[data-store-id="${focusedStoreId}"] input`)?.focus();
   }
 }
 
@@ -182,12 +336,18 @@ function renderLegendAndTakeaway(vm) {
   ];
 
   if (multiStore) {
-    for (const s of STORES) {
-      if (!state.stores.has(s.id)) continue;
+    const activeEntries = STORES
+      .filter((s) => state.stores.has(s.id) && (vm.storeSelectionCounts[s.id] || 0) > 0)
+      .sort((a, b) => (vm.storeSelectionCounts[b.id] || 0) - (vm.storeSelectionCounts[a.id] || 0));
+    const shown = activeEntries.slice(0, 7);
+    for (const s of shown) {
       const cnt = vm.storeSelectionCounts[s.id] || 0;
       parts.push(
-        `<span class="lg-item"><span class="lg-store-dot" style="background:${s.color}"></span><span>${s.shortLabel}${cnt > 0 ? ` (${cnt})` : ""}</span></span>`
+        `<span class="lg-item"><span class="lg-store-dot" style="background:${s.color}"></span><span>${s.shortLabel} (${cnt})</span></span>`
       );
+    }
+    if (activeEntries.length > shown.length) {
+      parts.push(`<span class="lg-item"><span>+${activeEntries.length - shown.length} more</span></span>`);
     }
     parts.push(`<span class="lg-item"><span class="lg-dot-bonus-ring"></span><span>Bonus</span></span>`);
   } else {
@@ -234,7 +394,7 @@ function renderPresetsAndInputs(vm) {
     btn.textContent = p.label;
     btn.addEventListener("click", () => {
       state.minPrice = p.min;
-      state.maxPrice = p.max === LOG_MAX_PRICE ? vm.maxUniversePrice : p.max;
+      state.maxPrice = p.max;
       render({ rebuildChart: false });
     });
     wrap.appendChild(btn);
@@ -328,11 +488,11 @@ function renderAisleBanner(vm) {
   } else if (raw.match_status === "private_label") {
     headline = `${raw.title} (€${raw.price_eur.toFixed(2)}) is a supermarket private-label bottling with no Vivino match.`;
     sub = "Private-label bottles are excluded rather than guessed.";
-  } else if (!raw.is_standard_75cl) {
-    headline = `${raw.title} (${raw.size}, €${raw.price_eur.toFixed(2)}) is not a standard 75 cl bottle.`;
+  } else if (!isValidVolume(raw)) {
+    headline = `${raw.title} (${raw.size || "special size"}, €${raw.price_eur.toFixed(2)}) is outside the chart container sizes.`;
     sub = raw.rating
-      ? `Vivino rating: ${raw.rating.toFixed(1)}★ (${formatReviews(raw.ratings_count)}). Excluded from the 75 cl bottle chart.`
-      : "Excluded from the 75 cl bottle chart.";
+      ? `Vivino rating: ${raw.rating.toFixed(1)}★ (${formatReviews(raw.ratings_count)}). Excluded from the chart.`
+      : "Excluded from the chart.";
   } else {
     headline = `${raw.title} (€${raw.price_eur.toFixed(2)}) has no verified Vivino match with 100+ reviews yet.`;
     sub = raw.rating
@@ -366,16 +526,24 @@ function renderAisleBanner(vm) {
   banner.hidden = false;
 }
 
+function sizeNoteHtml(w) {
+  if (!w.is_non_standard_size) return "";
+  return `<div class="price-size-note">€${w.checkout_price_eur.toFixed(2)} · ${w.size_badge}</div>`;
+}
+
 function priceBlockHtml(w) {
+  const unitSuffix = w.is_non_standard_size ? `<span class="per-unit">/75cl</span>` : "";
+  const sizeNote = sizeNoteHtml(w);
   if (w.is_next_week_preview && w.price_was_eur && w.upcoming_bonus) {
     const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
     const day = formatShortWeekday(w.upcoming_bonus.start_date);
     return `
       <div class="price-line">
         <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
-        <span class="price-main">€${w.price_eur.toFixed(2)}</span>
+        <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
       </div>
       <div class="price-sub"><span class="bonus-pill bonus-pill-next">FROM ${day.toUpperCase()} −${pct}%</span></div>
+      ${sizeNote}
     `;
   }
   if (w.price_was_eur) {
@@ -385,33 +553,37 @@ function priceBlockHtml(w) {
     return `
       <div class="price-line">
         <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
-        <span class="price-main">€${w.price_eur.toFixed(2)}</span>
+        <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
       </div>
       <div class="price-sub"><span class="${pillClass}">${pillText}</span></div>
+      ${sizeNote}
     `;
   }
   if (w.is_multibuy && w.multibuy_desc) {
     const unitNote = w.multibuy_effective_unit_eur ? ` (€${w.multibuy_effective_unit_eur.toFixed(2)}/btl)` : "";
     return `
-      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>
       <div class="price-sub"><span class="bonus-pill bonus-pill-multi">MULTI-BUY · ${w.multibuy_desc}</span></div>
       ${unitNote ? `<div class="price-sub-note">${unitNote.trim()}</div>` : ""}
+      ${sizeNote}
     `;
   }
   if (w.card_price_eur) {
     return `
-      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>
       <div class="price-sub">€${w.card_price_eur.toFixed(2)} Gall card</div>
+      ${sizeNote}
     `;
   }
   if (w.upcoming_bonus) {
     const day = formatShortWeekday(w.upcoming_bonus.start_date);
     return `
-      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>
+      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>
       <div class="price-sub">€${w.upcoming_bonus.price_eur.toFixed(2)} from ${day}</div>
+      ${sizeNote}
     `;
   }
-  return `<div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}</span></div>`;
+  return `<div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>${sizeNote}`;
 }
 
 function storeCellHtml(w) {
@@ -430,8 +602,9 @@ function storeCellHtml(w) {
 
 function buyCellHtml(w) {
   const sm = getStoreMeta(w.store);
+  const label = w.store === "gall" && !w.ah_sku ? "Gall ↗" : sm.buyLabel;
   const link = w.buy_url
-    ? `<a class="buy-link" href="${w.buy_url}" target="_blank" rel="noopener noreferrer">${sm.buyLabel}</a>`
+    ? `<a class="buy-link" href="${w.buy_url}" target="_blank" rel="noopener noreferrer">${label}</a>`
     : `<span class="cell-muted">${sm.shortLabel}</span>`;
   if (!w.ah_sku) return `<div class="buy-cell">${link}</div>`;
   const inBasket = state.ahBasket.has(w.ah_sku);
@@ -529,22 +702,26 @@ function renderTableAndMobile(vm) {
       w.otherStores && w.otherStores.length
         ? ` · also ${w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")}`
         : "";
-    let mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span>`;
+    const mUnit = w.is_non_standard_size ? `<span class="per-unit">/75cl</span>` : "";
+    const mSizeTag = w.is_non_standard_size
+      ? ` <span class="m-card-note">€${w.checkout_price_eur.toFixed(2)} · ${w.size_badge}</span>`
+      : "";
+    let mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span>${mSizeTag}`;
     if (w.is_next_week_preview && w.price_was_eur && w.upcoming_bonus) {
       const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
       const day = formatShortWeekday(w.upcoming_bonus.start_date);
-      mobilePrice = `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="bonus-pill bonus-pill-next">FROM ${day.toUpperCase()} −${pct}%</span>`;
+      mobilePrice = `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span> <span class="bonus-pill bonus-pill-next">FROM ${day.toUpperCase()} −${pct}%</span>${mSizeTag}`;
     } else if (w.price_was_eur) {
       const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
       const pillClass = w.is_online_only_offer ? "bonus-pill bonus-pill-online" : "bonus-pill";
       const pillText = w.is_online_only_offer ? `ONLINE −${pct}%` : `BONUS −${pct}%`;
-      mobilePrice = `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="${pillClass}">${pillText}</span>`;
+      mobilePrice = `<span class="price-was">€${w.price_was_eur.toFixed(2)}</span> <span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span> <span class="${pillClass}">${pillText}</span>${mSizeTag}`;
     } else if (w.is_multibuy && w.multibuy_desc) {
-      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="bonus-pill bonus-pill-multi">MULTI-BUY · ${w.multibuy_desc}</span>`;
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span> <span class="bonus-pill bonus-pill-multi">MULTI-BUY · ${w.multibuy_desc}</span>${mSizeTag}`;
     } else if (w.card_price_eur) {
-      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.card_price_eur.toFixed(2)} Gall card</span>`;
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span> <span class="m-card-note">€${w.card_price_eur.toFixed(2)} Gall card</span>${mSizeTag}`;
     } else if (w.upcoming_bonus) {
-      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}</span> <span class="m-card-note">€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)}</span>`;
+      mobilePrice = `<span class="price-main">€${w.price_eur.toFixed(2)}${mUnit}</span> <span class="m-card-note">€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)}</span>${mSizeTag}`;
     }
     mr.innerHTML = `
       ${bottleImgHtml(w.image_url)}
@@ -627,7 +804,10 @@ function openDrawer(w) {
       ? "Private label (no Vivino rating)"
       : "Outside standard 75 cl band";
 
-  const priceNote = w.is_next_week_preview && w.price_was_eur && w.upcoming_bonus
+  const sizeEquiv = w.is_non_standard_size
+    ? ` (actual €${w.checkout_price_eur.toFixed(2)} for ${w.size_badge})`
+    : "";
+  const priceNote = (w.is_next_week_preview && w.price_was_eur && w.upcoming_bonus
     ? `€${w.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)} (regular €${w.price_was_eur.toFixed(2)})`
     : w.price_was_eur
       ? w.is_online_only_offer
@@ -639,7 +819,7 @@ function openDrawer(w) {
           ? `€${w.price_eur.toFixed(2)} (€${w.card_price_eur.toFixed(2)} with Gall & Gall card)`
           : w.upcoming_bonus
             ? `€${w.price_eur.toFixed(2)} (€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)})`
-            : `€${w.price_eur.toFixed(2)}`;
+            : `€${w.price_eur.toFixed(2)}`) + (w.is_non_standard_size ? `/75cl${sizeEquiv}` : "");
 
   const cleanSize = w.size ? String(w.size).replace(/(\d),(\d)/g, "$1.$2").replace(/\bl\b/, "L") : "0.75 L";
 
@@ -700,8 +880,9 @@ function openDrawer(w) {
   buyLink.hidden = !w.buy_url;
 
   const vivLink = $("drawer-vivino-link");
-  vivLink.href = w.vivino_url || "#";
-  vivLink.hidden = !w.vivino_url;
+  const vivUrl = w.vivino_url || (w.vivino_wine_id ? `https://www.vivino.com/w/${w.vivino_wine_id}` : null);
+  vivLink.href = vivUrl || "#";
+  vivLink.hidden = !vivUrl;
 
   backdrop.hidden = false;
 }
@@ -724,7 +905,7 @@ function render({ rebuildChart = true } = {}) {
   if (rebuildChart) {
     renderTypeNav(vm);
     renderStyleChips(vm);
-    renderStoreChips(vm);
+    renderStoreDropdown(vm);
   }
   renderPresetsAndInputs(vm);
   renderSortHeaders();
@@ -745,7 +926,19 @@ function render({ rebuildChart = true } = {}) {
   renderBasketDock();
 }
 
+function setStoreDropdownOpen(isOpen) {
+  const btn = $("store-dropdown-btn");
+  const panel = $("store-dropdown-panel");
+  panel.hidden = !isOpen;
+  btn.setAttribute("aria-expanded", String(isOpen));
+}
+
 function wireEvents() {
+  $("store-dropdown-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    setStoreDropdownOpen($("store-dropdown-panel").hidden);
+  });
+
   for (const btn of document.querySelectorAll("#bonus-group .bonus-toggle")) {
     btn.addEventListener("click", () => {
       const clicked = btn.dataset.bonus;
@@ -807,17 +1000,23 @@ function wireEvents() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       hideStylePopover();
+      setStoreDropdownOpen(false);
       if (!$("drawer-backdrop").hidden) closeDrawer();
     }
   });
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-wrap")) $("search-results").hidden = true;
+    if (!e.target.closest("#store-picker")) setStoreDropdownOpen(false);
     if (!e.target.closest(".style-hint") && !e.target.closest(".style-chip")) hideStylePopover();
   });
 
   const input = $("aisle-search");
   const resultsBox = $("search-results");
+
+  input.addEventListener("focus", () => {
+    ensureExtraWinesLoaded();
+  });
 
   input.addEventListener("input", () => {
     const hits = searchAllWines(allWines, input.value);
@@ -882,8 +1081,14 @@ async function init() {
   });
   wireEvents();
 
-  const winesRes = await fetch("./data/wines.json");
+  const [winesRes, summaryRes] = await Promise.all([
+    fetch("./data/wines.json"),
+    fetch("./data/summary.json").catch(() => null),
+  ]);
   const winesJson = await winesRes.json();
+  if (summaryRes && summaryRes.ok) {
+    summaryMeta = await summaryRes.json();
+  }
   allWines = winesJson.wines || [];
   render({ rebuildChart: true });
 }

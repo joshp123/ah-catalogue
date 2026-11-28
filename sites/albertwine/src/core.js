@@ -9,18 +9,43 @@
 export const BAND_EPS = 0.15;
 export const MIN_REVIEWS = 100;
 export const LOG_MIN_PRICE = 2.5;
-export const LOG_MAX_PRICE = 75;
+export const LOG_MAX_PRICE = 250;
+export const SUPERMARKET_MAX_PRICE = 75;
+
+export const STORE_GROUPS = [
+  { id: "supermarket", label: "Supermarkets", defaultOn: true },
+  { id: "wholesale", label: "Wholesale", defaultOn: false },
+  { id: "specialist", label: "Specialists", defaultOn: false },
+];
 
 export const STORES = [
-  { id: "ah", shortLabel: "AH", label: "Albert Heijn", color: "#0088d6", buyLabel: "AH ↗", priority: 1 },
-  { id: "gall", shortLabel: "Gall", label: "Gall & Gall", color: "#8a0e28", buyLabel: "AH ↗", priority: 2 },
-  { id: "jumbo", shortLabel: "Jumbo", label: "Jumbo", color: "#c98800", buyLabel: "Jumbo ↗", priority: 3 },
-  { id: "picnic", shortLabel: "Picnic", label: "Picnic", color: "#15803d", buyLabel: "Picnic app ↗", priority: 4 },
-  { id: "dirk", shortLabel: "Dirk", label: "Dirk", color: "#d1232a", buyLabel: "Dirk ↗", priority: 5 },
+  // Supermarkets (default ON)
+  { id: "ah", group: "supermarket", shortLabel: "AH", label: "Albert Heijn", color: "#0088d6", buyLabel: "AH ↗", priority: 1 },
+  { id: "gall", group: "supermarket", shortLabel: "Gall", label: "Gall & Gall", color: "#8a0e28", buyLabel: "AH ↗", priority: 2 },
+  { id: "jumbo", group: "supermarket", shortLabel: "Jumbo", label: "Jumbo", color: "#c98800", buyLabel: "Jumbo ↗", priority: 3 },
+  { id: "picnic", group: "supermarket", shortLabel: "Picnic", label: "Picnic", color: "#15803d", buyLabel: "Picnic app ↗", priority: 4 },
+  { id: "dirk", group: "supermarket", shortLabel: "Dirk", label: "Dirk", color: "#d1232a", buyLabel: "Dirk ↗", priority: 5 },
+  { id: "lidl", group: "supermarket", shortLabel: "Lidl", label: "Lidl", color: "#1d4ed8", buyLabel: "Lidl ↗", priority: 6 },
+  { id: "aldi", group: "supermarket", shortLabel: "Aldi", label: "Aldi", color: "#0284c7", buyLabel: "Aldi ↗", priority: 7 },
+  { id: "plus", group: "supermarket", shortLabel: "PLUS", label: "PLUS", color: "#16a34a", buyLabel: "PLUS ↗", priority: 8 },
+  { id: "hoogvliet", group: "supermarket", shortLabel: "Hoogvliet", label: "Hoogvliet", color: "#0369a1", buyLabel: "Hoogvliet ↗", priority: 9 },
+  { id: "dekamarkt", group: "supermarket", shortLabel: "Deka", label: "DekaMarkt", color: "#b91c1c", buyLabel: "Deka ↗", priority: 10 },
+  { id: "vomar", group: "supermarket", shortLabel: "Vomar", label: "Vomar", color: "#c2410c", buyLabel: "Vomar ↗", priority: 11 },
+  // Wine shops & liquor chains (opt-in, hidden by default)
+  { id: "valkwijn", group: "specialist", shortLabel: "Valk Wijn", label: "Valk Wijn", color: "#6d28d9", buyLabel: "Valk Wijn ↗", priority: 10 },
+  { id: "colaris", group: "specialist", shortLabel: "Colaris", label: "Colaris", color: "#4c1d95", buyLabel: "Colaris ↗", priority: 11 },
+  { id: "okhuysen", group: "specialist", shortLabel: "Okhuysen", label: "Okhuysen", color: "#0f766e", buyLabel: "Okhuysen ↗", priority: 12 },
+  { id: "mitra", group: "specialist", shortLabel: "Mitra", label: "Mitra", color: "#a16207", buyLabel: "Mitra ↗", priority: 13 },
+  { id: "dirckiii", group: "specialist", shortLabel: "DirckIII", label: "DirckIII", color: "#991b1b", buyLabel: "DirckIII ↗", priority: 14 },
+  { id: "wijnbeurs", group: "specialist", shortLabel: "Wijnbeurs", label: "Wijnbeurs", color: "#7e22ce", buyLabel: "Wijnbeurs ↗", priority: 15 },
+  { id: "wijnvoordeel", group: "specialist", shortLabel: "Wijnvoordeel", label: "Wijnvoordeel", color: "#be185d", buyLabel: "Wijnvoordeel ↗", priority: 16 },
+  // Wholesale (opt-in, hidden by default)
+  { id: "hanos", group: "wholesale", shortLabel: "HANOS", label: "HANOS", color: "#334155", buyLabel: "HANOS ↗", priority: 17 },
 ];
 
 export const STORE_MAP = Object.fromEntries(STORES.map((s) => [s.id, s]));
 export const ALL_STORE_IDS = STORES.map((s) => s.id);
+export const DEFAULT_STORE_IDS = STORES.filter((s) => s.group === "supermarket").map((s) => s.id);
 
 export const WINE_TYPES = [
   { id: "red", label: "Red", color: "#8a0e28", dotColor: "#c92444" },
@@ -32,7 +57,7 @@ export const WINE_TYPES = [
 export const PRICE_PRESETS = [
   { id: "all", label: "All €", min: LOG_MIN_PRICE, max: LOG_MAX_PRICE },
   { id: "under8", label: "Under €8", min: LOG_MIN_PRICE, max: 8 },
-  { id: "sweet", label: "€7 to €15", min: 7, max: 15 },
+  { id: "sweet", label: "€8 to €15", min: 8, max: 15 },
   { id: "over15", label: "€15+", min: 15, max: LOG_MAX_PRICE },
 ];
 
@@ -132,13 +157,40 @@ export const STYLE_FILTERS = {
 };
 
 export function isCocktail(w) {
-  return /\b(bellini|hugo|spritz|sangria|glühwein|gluhwein)\b/i.test(w.title || "");
+  return /\b(bellini|hugo|spritz|sangria|glühwein|gluhwein|kookwijn|fust|keykeg)\b/i.test(w.title || "");
+}
+
+export function isBoxContainer(w) {
+  return /\b(box|bib|tap|pak)\b/i.test(`${w.title || ""} ${w.size || ""}`);
+}
+
+export function isValidVolume(w) {
+  if (w.is_standard_75cl) return true;
+  const ml = w.volume_ml;
+  if (typeof ml !== "number") return false;
+  if (ml >= 375 && ml <= 1500) return true;
+  if (ml > 1500 && ml <= 3000 && isBoxContainer(w)) return true;
+  return false;
+}
+
+export function formatSizeBadge(w) {
+  if (w.is_standard_75cl) return "";
+  const ml = w.volume_ml;
+  if (!ml) return w.size ? String(w.size) : "";
+  const isBox = isBoxContainer(w);
+  if (ml >= 1000) {
+    const l = ml / 1000;
+    const lStr = Number.isInteger(l) ? `${l}L` : `${Number(l.toFixed(2))}L`;
+    return isBox || ml >= 2000 ? `${lStr} box` : ml === 1500 ? "1.5L magnum" : lStr;
+  }
+  return `${ml}ml`;
 }
 
 export function isChartEligible(w) {
   return (
     w.match_status === "matched" &&
-    w.is_standard_75cl &&
+    !w.is_multipack &&
+    isValidVolume(w) &&
     w.rating !== null &&
     (w.ratings_count || 0) >= MIN_REVIEWS &&
     !isCocktail(w)
@@ -280,18 +332,42 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
   const is_multibuy = Boolean(multibuy_desc);
   const has_this_week_deal = is_offer || is_multibuy;
 
+  // Normalize non-standard containers (375ml, 1.5L, 3L box) onto € per 750ml bottle equivalent
+  const volMl = w.volume_ml;
+  const isNonStd = !w.is_standard_75cl && typeof volMl === "number" && volMl > 0;
+  const normFactor = isNonStd ? 750 / volMl : 1;
+  const norm = (v) => (v == null ? null : Math.round(v * normFactor * 100) / 100);
+
+  const checkout_price_eur = price_eur;
+  const checkout_price_was_eur = price_was_eur;
+  const normalized_price_eur = norm(price_eur);
+  const normalized_was_eur = norm(price_was_eur);
+  const normalized_card_eur = norm(card_price_eur);
+  const normalized_upcoming = upcoming_bonus
+    ? {
+        ...upcoming_bonus,
+        checkout_price_eur: upcoming_bonus.price_eur,
+        price_eur: norm(upcoming_bonus.price_eur),
+      }
+    : null;
+
   return {
     ...w,
-    price_eur,
-    regular_price_eur: regular,
-    price_was_eur,
-    card_price_eur,
+    price_eur: normalized_price_eur,
+    checkout_price_eur,
+    regular_price_eur: norm(regular),
+    checkout_regular_price_eur: regular,
+    price_was_eur: normalized_was_eur,
+    checkout_price_was_eur,
+    card_price_eur: normalized_card_eur,
+    is_non_standard_size: isNonStd,
+    size_badge: formatSizeBadge(w),
     is_offer,
     is_online_only_offer,
     is_multibuy,
     multibuy_desc,
-    multibuy_effective_unit_eur,
-    upcoming_bonus,
+    multibuy_effective_unit_eur: norm(multibuy_effective_unit_eur),
+    upcoming_bonus: normalized_upcoming,
     is_next_week_preview,
     has_this_week_deal,
     buy_url: w.product_url || w.ah_url || null,
@@ -312,7 +388,8 @@ function deduplicateByVivino(rows) {
       passthrough.push({ ...w, otherStores: [] });
       continue;
     }
-    const key = `${w.wine_type}:${w.vivino_wine_id}`;
+    // Keep standard 75cl bottles separate from boxes/magnums/half-bottles so a 3L box never erases a 75cl bottle
+    const key = `${w.wine_type}:${w.vivino_wine_id}:${w.is_standard_75cl ? "75cl" : "alt"}`;
     if (!byWid.has(key)) byWid.set(key, []);
     byWid.get(key).push(w);
   }
@@ -366,7 +443,10 @@ export function computeViewModel(allWines, state) {
   const bonusMode = state.bonusMode || "all";
   const selectedStores = state.stores instanceof Set && state.stores.size > 0
     ? state.stores
-    : new Set(ALL_STORE_IDS);
+    : new Set(DEFAULT_STORE_IDS);
+
+  const hasHighEndStores = [...selectedStores].some((id) => getStoreMeta(id).group !== "supermarket");
+  const axisCap = hasHighEndStores ? LOG_MAX_PRICE : SUPERMARKET_MAX_PRICE;
 
   const resolvedAll = allWines.map((w) => resolveActivePricing(w, todayNl, bonusMode));
 
@@ -420,6 +500,11 @@ export function computeViewModel(allWines, state) {
     return best;
   };
 
+  const maxUniversePrice = universe.length
+    ? Math.max(40, Math.min(axisCap, Math.ceil(universe[universe.length - 1].price_eur * 1.08)))
+    : 50;
+  const isUnboundedMax = state.maxPrice >= maxUniversePrice - 0.5 || state.maxPrice >= LOG_MAX_PRICE - 0.5;
+
   const bonusCounts = { this_week: 0, next_week: 0 };
 
   const stackSeen = new Map();
@@ -427,7 +512,7 @@ export function computeViewModel(allWines, state) {
     const top = frontierAt(w.price_eur);
     const gap = +(top - w.rating).toFixed(2);
     const inBand = gap <= BAND_EPS + 1e-9;
-    const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && w.price_eur <= state.maxPrice + 1e-9;
+    const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && (isUnboundedMax || w.price_eur <= state.maxPrice + 1e-9);
 
     if (w.has_this_week_deal && inBand && inPriceWindow) bonusCounts.this_week += 1;
     if (w.upcoming_bonus) bonusCounts.next_week += 1;
@@ -488,10 +573,6 @@ export function computeViewModel(allWines, state) {
       }
     }
   }
-
-  const maxUniversePrice = universe.length
-    ? Math.max(40, Math.min(LOG_MAX_PRICE, Math.ceil(universe[universe.length - 1].price_eur * 1.08)))
-    : 50;
 
   return {
     countsByType,

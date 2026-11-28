@@ -94,10 +94,11 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
 
     const bonusMode = state.bonusMode || "all";
     const multiStore = state.stores && state.stores.size > 1;
+    const isUnboundedMax = state.maxPrice >= maxP - 0.5 || state.maxPrice >= LOG_MAX_PRICE - 0.5;
 
     for (const entry of dotEntries) {
       const { circle, w } = entry;
-      const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && w.price_eur <= state.maxPrice + 1e-9;
+      const inPriceWindow = w.price_eur >= state.minPrice - 1e-9 && (isUnboundedMax || w.price_eur <= state.maxPrice + 1e-9);
       const matchesBonus =
         bonusMode === "all"
           ? true
@@ -174,7 +175,8 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     const minP = LOG_MIN_PRICE;
     const maxP = vm.maxUniversePrice || LOG_MAX_PRICE;
     const minR = 2.9;
-    const maxR = 4.4;
+    const peakR = vm.universe.reduce((m, w) => Math.max(m, w.rating || 0), 4.4);
+    const maxR = peakR > 4.4 ? 4.7 : 4.4;
     const wineColor = getWineTypeMeta(state.wineType).color;
 
     const plotW = W - pad.left - pad.right;
@@ -252,7 +254,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
     svg.appendChild(wxMinEl);
     svg.appendChild(wxMaxEl);
 
-    const yTicks = [3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4];
+    const yTicks = maxR > 4.4 ? [3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4, 4.6] : [3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4];
     for (const r of yTicks) {
       const y = yOf(r);
       svg.appendChild(
@@ -299,8 +301,10 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
       )
     );
 
-    const allTicks = [3, 5, 8, 10, 15, 25, 40, 65].filter((p) => p <= maxP * 0.98);
-    const xTicks = isMobile ? allTicks.filter((p) => [3, 5, 10, 15, 25, 40, 65].includes(p)) : allTicks;
+    const allTicks = [3, 5, 8, 10, 15, 25, 40, 65, 100, 150, 250].filter((p) => p <= maxP * 0.98);
+    const xTicks = isMobile
+      ? allTicks.filter((p) => [3, 5, 10, 15, 25, 40, 65, 100, 150, 250].includes(p))
+      : allTicks;
     svg.appendChild(
       el("line", {
         x1: pad.left,
@@ -443,9 +447,12 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverSku, onSele
         : w.inBand
           ? "In best-value band (outside range)"
           : `${w.gap.toFixed(1)}★ below best at this price (${w.frontierRating.toFixed(1)}★)`;
+      const priceStr = w.is_non_standard_size
+        ? `€${w.price_eur.toFixed(2)}/75cl (€${w.checkout_price_eur.toFixed(2)} · ${w.size_badge})`
+        : `€${w.price_eur.toFixed(2)}`;
       tooltip.innerHTML = `
         <div class="tt-title">${w.title}</div>
-        <div class="tt-meta">${formatStoreShort(w)} · €${w.price_eur.toFixed(2)} · ${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)})${otherTxt}</div>
+        <div class="tt-meta">${formatStoreShort(w)} · ${priceStr} · ${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)})${otherTxt}</div>
         <div class="tt-meta">${status}</div>
       `;
       tooltip.hidden = false;
