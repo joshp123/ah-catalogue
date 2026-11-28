@@ -156,8 +156,11 @@ export function getAxisMeta(axis, country = "nl") {
       id: "ppu",
       symbol: sym,
       title: "Price per unit of alcohol",
-      definition: "1 unit = 10 ml of pure alcohol, about a 20 cl glass of 5% pils",
-      switchLabel: `· Back to ${sym}/L`,
+      definition:
+        country === "gb"
+          ? "1 unit = 10 ml of pure alcohol (half a pint of 4% beer)"
+          : "1 unit = 10 ml of pure alcohol (200 ml of 5% pils)",
+      switchLabel: `Back to ${sym}/L`,
       colLabel: "Price / unit",
       suffix: "/unit",
       minDom: 0.2,
@@ -166,10 +169,10 @@ export function getAxisMeta(axis, country = "nl") {
       defaultMax: 1.0,
       ticks: [0.25, 0.4, 0.6, 1.0, 1.5, 2.5],
       presets: [
-        { id: "all", label: "All", min: 0.2, max: 99 },
         { id: "low", label: `Under ${sym}0.50`, min: 0.2, max: 0.5 },
-        { id: "mid", label: `${sym}0.50 to ${sym}1`, min: 0.5, max: 1.0 },
+        { id: "mid", label: `${sym}0.50–${sym}1`, min: 0.5, max: 1.0 },
         { id: "high", label: `${sym}1+`, min: 1.0, max: 99 },
+        { id: "all", label: "All", min: 0.2, max: 99 },
       ],
       fmt: (v) => `${sym}${v.toFixed(2)}`,
       fmtHandle: (v) => `${sym}${v.toFixed(2)}/unit`,
@@ -184,7 +187,7 @@ export function getAxisMeta(axis, country = "nl") {
     symbol: sym,
     title: "Price per litre",
     definition: "",
-    switchLabel: `· Compare ${sym}/unit`,
+    switchLabel: `Compare ${sym}/unit`,
     colLabel: "Price / litre",
     suffix: "/L",
     minDom: 1.0,
@@ -193,10 +196,10 @@ export function getAxisMeta(axis, country = "nl") {
     defaultMax: midMax,
     ticks: [1.5, 2.5, 4, 6, 10, 16, 25],
     presets: [
-      { id: "all", label: "All", min: 1.0, max: 99 },
       { id: "low", label: `Under ${sym}3`, min: 1.0, max: 3.0 },
-      { id: "mid", label: `${sym}3 to ${sym}${midMax}`, min: 3.0, max: midMax },
+      { id: "mid", label: `${sym}3–${sym}${midMax}`, min: 3.0, max: midMax },
       { id: "high", label: `${sym}${midMax}+`, min: midMax, max: 99 },
+      { id: "all", label: "All", min: 1.0, max: 99 },
     ],
     fmt: (v) => `${sym}${v.toFixed(2)}`,
     fmtHandle: (v) => `${sym}${v.toFixed(2)}/L`,

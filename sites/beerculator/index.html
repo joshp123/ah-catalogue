@@ -4,10 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1c12" />
-  <title>Beerculator | Best-Value Dutch Beers on Untappd</title>
+  <title>Beerculator: Dutch supermarket beers rated on Untappd</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1c12'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23e5a024'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles/fonts.css" />
-  <link rel="stylesheet" href="./styles/tokens.css" />
-  <link rel="stylesheet" href="./styles/app.css" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=3" />
+  <link rel="stylesheet" href="./styles/app.css?v=3" />
 </head>
 <body data-beer-tab="beer">
 
@@ -15,19 +16,20 @@
     <div class="topbar-inner">
       <div class="topbar-left">
         <h1 class="brand">
-          <svg class="brand-icon" viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" focusable="false">
-            <path d="M6.2 7.6h10.2l-.9 11.7a2.4 2.4 0 0 1-2.4 2.2H9.5a2.4 2.4 0 0 1-2.4-2.2L6.2 7.6Z" fill="#e5a024" />
-            <path d="M6.2 7.6h10.2l-.9 11.7a2.4 2.4 0 0 1-2.4 2.2H9.5a2.4 2.4 0 0 1-2.4-2.2L6.2 7.6Z" fill="none" stroke="#f7f2e8" stroke-width="1.5" stroke-linejoin="round" />
-            <path d="M16.1 10.2h1.6a2.3 2.3 0 0 1 2.3 2.3v2.3a2.3 2.3 0 0 1-2.3 2.3h-2" fill="none" stroke="#f7f2e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M5.6 7.8a2.3 2.3 0 0 1 1.7-3.4 2.7 2.7 0 0 1 5.1-.5 2.4 2.4 0 0 1 4.2 1.1 2.1 2.1 0 0 1 .4 2.8Z" fill="#f7f2e8" />
-            <path d="M9.7 11.2v6.4M12.9 11.2v6.4" stroke="#b96d0f" stroke-width="1.25" stroke-linecap="round" opacity="0.55" />
-          </svg>
+          <span class="brand-mark" aria-hidden="true">
+            <svg class="brand-icon" viewBox="0 0 24 24" width="18" height="18" focusable="false">
+              <path d="M5.8 7.8h10.2l-.9 11.4a2.3 2.3 0 0 1-2.3 2.1H9a2.3 2.3 0 0 1-2.3-2.1L5.8 7.8Z" class="brand-beer-fill" />
+              <path d="M5.8 7.8h10.2l-.9 11.4a2.3 2.3 0 0 1-2.3 2.1H9a2.3 2.3 0 0 1-2.3-2.1L5.8 7.8Z" fill="none" class="brand-beer-stroke" stroke-width="1.6" stroke-linejoin="round" />
+              <path d="M15.7 10.4h1.6a2.2 2.2 0 0 1 2.2 2.2v2.1a2.2 2.2 0 0 1-2.2 2.2h-2" fill="none" class="brand-beer-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M5.2 8a2.2 2.2 0 0 1 1.7-3.3 2.6 2.6 0 0 1 5-.5 2.3 2.3 0 0 1 4.1 1 2 2 0 0 1 .4 2.8Z" class="brand-beer-foam" stroke-width="1.4" stroke-linejoin="round" />
+            </svg>
+          </span>
           <span>Beerculator</span>
         </h1>
         <nav class="type-nav" id="type-nav" role="group" aria-label="Drink categories"></nav>
         <div class="site-switch" role="navigation" aria-label="Switch between Beer and Wine">
           <span class="site-switch-active" aria-current="page">Beer</span>
-          <a class="site-switch-link" href="https://albertwine.jjpcodes.com" title="Switch to Albert Wine">Wine</a>
+          <a class="site-switch-link" href="https://albertwine.jjpcodes.com" title="Open wine prices">Wine</a>
         </div>
         <div class="site-switch country-switch" id="country-switch" role="group" aria-label="Country" hidden>
           <button type="button" class="country-btn active" data-country="nl" aria-pressed="true">🇳🇱 NL</button>
@@ -39,8 +41,8 @@
           type="search"
           id="aisle-search"
           class="search-input"
-          aria-label="Check any beer in the aisle"
-          placeholder="Check any beer in the aisle…"
+          aria-label="Search for a beer"
+          placeholder="Search for a beer..."
           autocomplete="off"
         />
         <div class="search-results" id="search-results" hidden></div>
@@ -50,7 +52,7 @@
 
   <div class="page">
 
-    <!-- Zone 1: Compact Style + Grouped Store pickers (mirrors Albert Wine) -->
+    <!-- Zone 1: Compact Style + Grouped Shop pickers (mirrors Albert Wine) -->
     <div class="style-bar">
       <div class="filter-picker" id="style-picker">
         <span class="style-label">Style:</span>
@@ -62,14 +64,14 @@
           aria-haspopup="dialog"
           aria-controls="style-dropdown-panel"
         >
-          <span class="store-dropdown-label" id="style-dropdown-label">All beers</span>
+          <span class="store-dropdown-label" id="style-dropdown-label">Classic styles</span>
           <span class="store-dropdown-caret" aria-hidden="true">▾</span>
         </button>
         <div class="store-dropdown-panel style-dropdown-panel" id="style-dropdown-panel" role="dialog" aria-label="Choose beer style" hidden></div>
       </div>
 
       <div class="store-picker" id="store-picker">
-        <span class="style-label">Stores:</span>
+        <span class="style-label">Shops:</span>
         <button
           type="button"
           class="store-dropdown-btn"
@@ -78,29 +80,29 @@
           aria-haspopup="dialog"
           aria-controls="store-dropdown-panel"
         >
-          <span class="store-dropdown-label" id="store-dropdown-label">Supermarkets (6)</span>
+          <span class="store-dropdown-label" id="store-dropdown-label">Supermarkets</span>
           <span class="store-dropdown-caret" aria-hidden="true">▾</span>
         </button>
-        <div class="store-dropdown-panel" id="store-dropdown-panel" role="dialog" aria-label="Choose stores" hidden></div>
+        <div class="store-dropdown-panel" id="store-dropdown-panel" role="dialog" aria-label="Choose shops" hidden></div>
       </div>
     </div>
 
     <!-- Zone 2: Primary object — Interactive Value Band Chart -->
-    <section class="chart-surface" aria-label="Price per litre versus Untappd rating value band">
+    <section class="chart-surface" aria-label="Beer price compared with Untappd rating">
       <div class="chart-head">
         <div class="chart-legend" id="chart-legend"></div>
-        <div class="chart-takeaway" id="chart-takeaway"></div>
+        <div class="chart-summary" id="chart-takeaway"></div>
       </div>
 
       <div class="chart-stage">
-        <svg id="band-svg" role="img" aria-label="Interactive scatter plot of beer price on a log scale against Untappd rating"></svg>
+        <svg id="band-svg" role="img" aria-label="Beer price compared with Untappd rating"></svg>
         <div class="chart-tooltip" id="chart-tooltip" hidden></div>
       </div>
 
       <div class="axis-caption">
         <div class="axis-title-row">
           <span class="axis-title" id="axis-title">Price per litre</span>
-          <button type="button" class="axis-switch-link" id="axis-switch-btn">· Compare €/unit</button>
+          <button type="button" class="axis-switch-link" id="axis-switch-btn">Compare €/unit</button>
         </div>
         <div class="axis-def" id="axis-def" hidden></div>
       </div>
@@ -132,7 +134,6 @@
               <span>Bonus (next week)</span>
             </button>
           </div>
-          <div class="window-count" id="window-count"></div>
         </div>
       </div>
     </section>
@@ -142,24 +143,16 @@
       <button type="button" class="btn-quiet" id="next-week-exit-btn">Back to this week</button>
     </aside>
 
-    <aside class="aisle-banner" id="aisle-banner" hidden aria-live="polite">
-      <div>
-        <div class="aisle-banner-body" id="aisle-banner-body"></div>
-        <div class="aisle-banner-sub" id="aisle-banner-sub"></div>
-      </div>
-      <button type="button" class="btn-quiet" id="clear-pin-btn">Clear pin</button>
-    </aside>
-
     <!-- Zone 3: Aligned 6-column table (desktop) + compact cards (mobile) -->
     <main class="table-wrap">
       <div class="mobile-list-head" id="mobile-list-head">
         <span class="mobile-list-count" id="mobile-list-count"></span>
         <div class="mobile-sort" role="group" aria-label="Sort beers">
           <button type="button" class="sort-btn is-active" id="mobile-sort-rating" data-sort="rating">Untappd ↓</button>
-          <button type="button" class="sort-btn" id="mobile-sort-price" data-sort="price">Price / L</button>
+          <button type="button" class="sort-btn" id="mobile-sort-price" data-sort="price">Price / litre</button>
         </div>
       </div>
-      <table class="beer-table" id="beer-table" aria-label="Best-value beers in selected price range">
+      <table class="beer-table" id="beer-table" aria-label="Top picks in your price range">
         <colgroup>
           <col class="c-beer" />
           <col class="c-store" />
@@ -171,7 +164,7 @@
         <thead>
           <tr>
             <th>Beer</th>
-            <th>Store</th>
+            <th>Shop</th>
             <th class="num">
               <button type="button" class="sort-btn" id="sort-rating" data-sort="rating">Untappd ↓</button>
             </th>
@@ -179,7 +172,7 @@
               <button type="button" class="sort-btn" id="sort-price" data-sort="price">Price / litre</button>
             </th>
             <th class="num">Pack</th>
-            <th class="num">Buy</th>
+            <th class="num">Link</th>
           </tr>
         </thead>
         <tbody id="beer-tbody"></tbody>
@@ -202,10 +195,12 @@
     <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
       <div class="drawer-head">
         <div class="drawer-hero">
-          <img id="drawer-img" src="" alt="" />
-          <div>
+          <span class="drawer-img-wrap">
+            <img id="drawer-img" src="" alt="" />
+          </span>
+          <div class="drawer-hero-text">
             <h2 class="drawer-title" id="drawer-title"></h2>
-            <div class="beer-sub" id="drawer-sub"></div>
+            <div class="beer-sub meta-row" id="drawer-sub"></div>
           </div>
         </div>
         <button type="button" class="btn-quiet" id="drawer-close" aria-label="Close details">Close</button>
@@ -214,11 +209,11 @@
       <div class="drawer-kv" id="drawer-kv"></div>
 
       <div class="drawer-packs-wrap">
-        <div class="packs-heading" id="drawer-packs-heading">All packs across stores</div>
+        <div class="packs-heading" id="drawer-packs-heading">All packs across shops</div>
         <table class="pack-table">
           <thead>
             <tr>
-              <th>Store &amp; pack</th>
+              <th>Shop &amp; pack</th>
               <th class="num">Shelf</th>
               <th class="num" id="drawer-col-metric">Price / litre</th>
             </tr>
@@ -228,12 +223,12 @@
       </div>
 
       <div class="drawer-actions">
-        <a class="btn-primary" id="drawer-ah-link" href="#" target="_blank" rel="noopener noreferrer">Open store ↗</a>
+        <a class="btn-primary" id="drawer-ah-link" href="#" target="_blank" rel="noopener noreferrer">Open shop ↗</a>
         <a class="btn-secondary" id="drawer-ut-link" href="#" target="_blank" rel="noopener noreferrer">View on Untappd ↗</a>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./src/app.js"></script>
+  <script type="module" src="./src/app.js?v=3"></script>
 </body>
 </html>

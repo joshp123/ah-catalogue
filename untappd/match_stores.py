@@ -202,8 +202,10 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
     if not dist_overlap and not brand_hit:
         return -2.0, "no_distinctive_overlap"
 
-    # Style contradiction checks (prevents e.g. Witbier -> IPA or Pilsener -> Wheat Wine)
+    # Style contradiction checks (prevents e.g. Witbier -> IPA, Pilsener -> Wheat Wine, Bitter -> Imperial Stout)
     style_pen = 0.0
+    cat_l = (row.get("category") or "").lower()
+    src_style_ctx = f"{src_full} {cat_l}"
     if re.search(r"\b(pils|pilsener|pilsner)\b", src_full) and not any(k in h_type for k in ("pils", "lager", "helles", "kölsch", "kolsch", "kellerbier", "non-alcoholic")):
         style_pen -= 0.55
     if re.search(r"\b(witbier|weizen|weissbier|hefeweizen|hefe weiss)\b", src_full) and not any(k in h_type for k in ("wheat", "wit", "weizen", "weiss")):
@@ -214,6 +216,18 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
         style_pen -= 0.40
     if re.search(r"\bquadrup(?:el|le)\b", src_full) and not any(k in h_type for k in ("quadrupel", "strong dark")):
         style_pen -= 0.40
+    if re.search(r"\bbitter\b", src_style_ctx) and any(k in h_type for k in ("stout", "porter", "sour", "lager", "pilsner")):
+        return -5.0, f"style_contradiction(bitter vs {h_type})"
+    if re.search(r"\b(stout|porter)\b", src_full) and any(k in h_type for k in ("lager", "pilsner", "wheat", "wit")):
+        return -5.0, f"style_contradiction(dark vs {h_type})"
+    if re.search(r"\b(ale|pale ale|golden ale|amber ale)\b", src_full) and not re.search(r"\b(stout|porter|dark|black)\b", src_full) and any(k in h_type for k in ("stout", "porter")):
+        return -5.0, f"style_contradiction(ale vs {h_type})"
+
+    # Numeric beer-variant lock (e.g. Duvel 6.66 / 666 must never collapse into 8.5% Duvel)
+    src_nums = set(re.findall(r"(?<![0-9])(666|6\.66|1664|1936|1845|1906|1898)(?![0-9])", f"{brand} {title}"))
+    cand_nums = set(re.findall(r"(?<![0-9])(666|6\.66|1664|1936|1845|1906|1898)(?![0-9])", f"{h_brew} {h_name}"))
+    if src_nums and not (src_nums & cand_nums):
+        return -4.0, f"numeric_variant_mismatch({sorted(src_nums)} vs {sorted(cand_nums)})"
 
     src_cov = len(overlap) / max(1, len(src_toks))
     name_cov = len(src_all & tokens(h_name, drop_stops=False)) / max(1, len(tokens(h_name, drop_stops=False)))
