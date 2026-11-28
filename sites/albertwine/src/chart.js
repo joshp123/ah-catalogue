@@ -513,8 +513,8 @@ export function createBandChart({
     const W = containerWidth;
     const H = isMobile ? 204 : 270;
     const pad = isMobile
-      ? { top: 18, right: 16, bottom: 30, left: 38 }
-      : { top: 20, right: 22, bottom: 32, left: 44 };
+      ? { top: 12, right: 16, bottom: 30, left: 56 }
+      : { top: 14, right: 22, bottom: 32, left: 62 };
     const sliderGap = 12;
 
     const minP = vm.axisMinPrice;
@@ -640,19 +640,24 @@ export function createBandChart({
       );
     }
 
+    const yLabelX = isMobile ? 11 : 13;
+    const yLabelY = (pad.top + plotBottomY) / 2;
     svg.appendChild(
       el(
         "text",
         {
-          x: pad.left,
-          y: pad.top - 6,
+          x: yLabelX,
+          y: yLabelY,
+          transform: `rotate(-90, ${yLabelX}, ${yLabelY})`,
           fill: tokens.axisText,
           "font-family": tokens.fontSans,
           "font-size": tokens.textXs,
           "font-weight": 600,
+          "text-anchor": "middle",
+          "dominant-baseline": "central",
           "pointer-events": "none",
         },
-        "Vivino ★"
+        "Vivino rating ★"
       )
     );
 
