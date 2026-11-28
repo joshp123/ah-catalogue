@@ -11,9 +11,9 @@ export const BAND_EPS = 0.15;
 export const DOMINANCE_RATIO = 0.75; // drop a beer if one rated >= costs 25% less
 
 export const BEER_TABS = [
-  { id: "beer", label: "Beer", color: "#1b5e38", dotColor: "#3ea86b" },
-  { id: "cider_radler", label: "Cider & radler", color: "#8c5a18", dotColor: "#d99b38" },
-  { id: "na", label: "0.0", color: "#225c6e", dotColor: "#58a6bd" },
+  { id: "beer", label: "Beer", dotClass: "tab-dot-beer" },
+  { id: "cider_radler", label: "Cider & radler", dotClass: "tab-dot-cider" },
+  { id: "na", label: "0.0", dotClass: "tab-dot-na" },
 ];
 
 export const DEFAULT_TAB_IDS = ["beer"];
@@ -26,26 +26,26 @@ export const STORE_GROUPS = [
 
 export const STORES_BY_COUNTRY = {
   nl: [
-    { id: "ah", group: "supermarket", label: "Albert Heijn", shortLabel: "AH", color: "#0088d6" },
-    { id: "jumbo", group: "supermarket", label: "Jumbo", shortLabel: "Jumbo", color: "#c98800" },
-    { id: "dirk", group: "supermarket", label: "Dirk", shortLabel: "Dirk", color: "#d1232a" },
-    { id: "picnic", group: "supermarket", label: "Picnic", shortLabel: "Picnic", color: "#15803d" },
-    { id: "lidl", group: "supermarket", label: "Lidl", shortLabel: "Lidl", color: "#1d4ed8" },
-    { id: "aldi", group: "supermarket", label: "Aldi", shortLabel: "Aldi", color: "#0284c7" },
-    { id: "hanos", group: "wholesale", label: "HANOS", shortLabel: "HANOS", color: "#334155" },
-    { id: "sligro", group: "wholesale", label: "Sligro", shortLabel: "Sligro", color: "#3f6212" },
-    { id: "drankdozijn", group: "specialist", label: "Drankdozijn", shortLabel: "Drankdozijn", color: "#8c5a2b" },
-    { id: "beerrepublic", group: "specialist", label: "BeerRepublic", shortLabel: "BeerRepublic", color: "#c94a1c" },
+    { id: "ah", group: "supermarket", label: "Albert Heijn", shortLabel: "AH" },
+    { id: "jumbo", group: "supermarket", label: "Jumbo", shortLabel: "Jumbo" },
+    { id: "dirk", group: "supermarket", label: "Dirk", shortLabel: "Dirk" },
+    { id: "picnic", group: "supermarket", label: "Picnic", shortLabel: "Picnic" },
+    { id: "lidl", group: "supermarket", label: "Lidl", shortLabel: "Lidl" },
+    { id: "aldi", group: "supermarket", label: "Aldi", shortLabel: "Aldi" },
+    { id: "hanos", group: "wholesale", label: "HANOS", shortLabel: "HANOS" },
+    { id: "sligro", group: "wholesale", label: "Sligro", shortLabel: "Sligro" },
+    { id: "drankdozijn", group: "specialist", label: "Drankdozijn", shortLabel: "Drankdozijn" },
+    { id: "beerrepublic", group: "specialist", label: "BeerRepublic", shortLabel: "BeerRepublic" },
   ],
   gb: [
-    { id: "tesco_uk", group: "supermarket", label: "Tesco", shortLabel: "Tesco", color: "#00539f" },
-    { id: "sainsburys_uk", group: "supermarket", label: "Sainsbury's", shortLabel: "Sainsbury's", color: "#f06c00" },
-    { id: "asda_uk", group: "supermarket", label: "Asda", shortLabel: "Asda", color: "#5e9732" },
-    { id: "waitrose_uk", group: "supermarket", label: "Waitrose", shortLabel: "Waitrose", color: "#4e7a27" },
-    { id: "ms_uk", group: "supermarket", label: "M&S Foodhall", shortLabel: "M&S", color: "#1f2937" },
-    { id: "ocado_uk", group: "supermarket", label: "Ocado", shortLabel: "Ocado", color: "#6c2483" },
-    { id: "aldi_uk", group: "supermarket", label: "Aldi UK", shortLabel: "Aldi", color: "#0284c7" },
-    { id: "lidl_uk", group: "supermarket", label: "Lidl UK", shortLabel: "Lidl", color: "#1d4ed8" },
+    { id: "tesco_uk", group: "supermarket", label: "Tesco", shortLabel: "Tesco" },
+    { id: "sainsburys_uk", group: "supermarket", label: "Sainsbury's", shortLabel: "Sainsbury's" },
+    { id: "asda_uk", group: "supermarket", label: "Asda", shortLabel: "Asda" },
+    { id: "waitrose_uk", group: "supermarket", label: "Waitrose", shortLabel: "Waitrose" },
+    { id: "ms_uk", group: "supermarket", label: "M&S Foodhall", shortLabel: "M&S" },
+    { id: "ocado_uk", group: "supermarket", label: "Ocado", shortLabel: "Ocado" },
+    { id: "aldi_uk", group: "supermarket", label: "Aldi UK", shortLabel: "Aldi" },
+    { id: "lidl_uk", group: "supermarket", label: "Lidl UK", shortLabel: "Lidl" },
   ],
 };
 
@@ -75,7 +75,6 @@ export function getStoreMeta(id) {
       group: "supermarket",
       label: id || "AH",
       shortLabel: id || "AH",
-      color: "#576d5f",
     }
   );
 }
@@ -462,9 +461,21 @@ export function computeViewModel(allBeers, state) {
     }
   }
 
+  const maxRatingSeen = points.length ? Math.max(...points.map((p) => p.y)) : 4.1;
+  const onlyNa = state.tabs && state.tabs.size === 1 && state.tabs.has("na");
+  const axisMinRating = onlyNa ? 2.2 : 2.6;
+  const axisMaxRating = Math.max(4.2, Math.ceil((maxRatingSeen + 0.08) * 10) / 10);
+  const axisMinClamped = points.some((p) => p.y < axisMinRating);
+  const axisClamped = maxX > maxDom;
+
+  const bandPoints = points.filter((p) => p.inBand);
+  const inBandKeys = new Set(bandPoints.map((p) => String(p.b.bid)));
+  const listedKeys = new Set(tableRows.map((p) => String(p.b.bid)));
+
   return {
     country,
     countryStores,
+    currency: meta.symbol,
     symbol: meta.symbol,
     ax,
     canUsePpu,
@@ -473,12 +484,24 @@ export function computeViewModel(allBeers, state) {
     todayNl,
     minDom,
     maxDom,
+    axisMinPrice: minDom,
+    axisMaxPrice: maxDom,
+    maxUniversePrice: maxDom,
+    axisClamped,
+    axisMinRating,
+    axisMinClamped,
+    axisMaxRating,
+    bandEps: BAND_EPS,
     availableStores,
     tabCounts,
     storeCounts,
     styleCounts,
     nextWeekCount,
     nextWeekStart,
+    universe: points,
+    bandPoints,
+    inBandKeys,
+    listedKeys,
     points,
     frontier,
     tableRows,
