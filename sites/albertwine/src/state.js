@@ -4,7 +4,7 @@
  * Enforced invariants:
  * - `selectedStores` is ALWAYS a non-empty subset of `catalog.availableStores`
  *   and persists across reloads via localStorage.
- * - `bonusMode` is an explicit 3-way enum: `"all" | "this_week" | "next_week"`.
+ * - `bonusMode` is an explicit 2-way week enum: `"current" | "next_week"`.
  * - `priceWindow` uses `{ min, max, presetId }` with `null` for unbounded ends.
  * - Modals/overlays (`storeSheetOpen`, `styleSheetOpen`, `searchOverlay.open`,
  *   `detailBottleKey`) are mutually exclusive via explicit transitions.
@@ -89,7 +89,7 @@ export function createInitialState(persistedStores = null) {
       max: 8,
       presetId: "under8",
     },
-    bonusMode: "all", // "all" | "this_week" | "next_week"
+    bonusMode: "current", // "current" | "next_week"
     sortBy: "rating", // "rating" | "price"
     searchOverlay: {
       open: false,
@@ -325,9 +325,9 @@ export function reduce(state, action) {
     }
 
     case "SET_BONUS_MODE": {
-      const nextMode = action.bonusMode;
-      if (!["all", "this_week", "next_week"].includes(nextMode)) return state;
-      if (state.bonusMode === nextMode) return state;
+      const raw = action.bonusMode;
+      const nextMode = raw === "next_week" ? "next_week" : raw === "current" || raw === "all" || raw === "this_week" ? "current" : null;
+      if (!nextMode || state.bonusMode === nextMode) return state;
       return {
         ...state,
         bonusMode: nextMode,

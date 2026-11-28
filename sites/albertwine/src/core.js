@@ -357,7 +357,16 @@ export function getAmsterdamToday() {
  * `upcoming_bonus.start_date` and `upcoming_bonus.end_date`) so expired
  * discounts or stale preview snapshots never apply.
  */
-export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode = "all") {
+export function getNextWeekMonday(todayNl = getAmsterdamToday()) {
+  const [y, m, d] = String(todayNl).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  const dow = dt.getUTCDay(); // 0=Sun, 1=Mon ... 6=Sat
+  const daysToMon = dow === 0 ? 1 : 8 - dow;
+  dt.setUTCDate(dt.getUTCDate() + daysToMon);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode = "current") {
   const regular =
     w.regular_price_eur ??
     (w.price_was_eur && w.price_was_eur > w.price_eur ? w.price_was_eur : w.price_eur);
@@ -428,16 +437,25 @@ export function resolveActivePricing(w, todayNl = getAmsterdamToday(), bonusMode
     upcoming_bonus = null;
   }
 
-  if (
-    bonusMode === "next_week" &&
-    upcoming_bonus &&
-    regular != null &&
-    upcoming_bonus.price_eur < regular - 0.001
-  ) {
-    price_eur = upcoming_bonus.price_eur;
-    price_was_eur = regular;
-    is_next_week_preview = true;
-    is_online_only_offer = Boolean(upcoming_bonus.online_only);
+  if (bonusMode === "next_week") {
+    const nextMonday = getNextWeekMonday(todayNl);
+    if (upcoming_bonus && regular != null && upcoming_bonus.price_eur < regular - 0.001) {
+      price_eur = upcoming_bonus.price_eur;
+      price_was_eur = regular;
+      is_offer = false;
+      is_next_week_preview = true;
+      is_online_only_offer = Boolean(upcoming_bonus.online_only);
+      multibuy_desc = null;
+      multibuy_effective_unit_eur = null;
+    } else if (!(is_offer && end && end >= nextMonday)) {
+      // Revert this week's unconfirmed/expiring promo back to regular shelf price for next week
+      price_eur = regular;
+      price_was_eur = null;
+      is_offer = false;
+      is_online_only_offer = false;
+      multibuy_desc = null;
+      multibuy_effective_unit_eur = null;
+    }
   }
 
   const is_multibuy = Boolean(multibuy_desc);
@@ -656,8 +674,8 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
 
   const activeStyleDef = styleDefs.find((d) => d.id === state.styleId) || styleDefs[0];
 
-  // Landscape universe (all eligible bottles in active type + style) establishes the market frontier
-  const landscapeUniverse = typePool
+  // Single true market universe for the selected week (never lower the Pareto frontier)
+  const universe = typePool
     .filter((w) => activeStyleDef.match(w))
     .sort(
       (a, b) =>
@@ -669,7 +687,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
   // Compute Pareto frontier with >= 3.5★ rating floor
   const frontier = [];
   let maxR = -Infinity;
-  for (const w of landscapeUniverse) {
+  for (const w of universe) {
     if (w.rating < MIN_TOP_PICK_RATING) continue;
     if (w.rating > maxR) {
       frontier.push(w);
@@ -680,109 +698,6 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
   const frontierAt = (p) => {
     let best = 0;
     for (const f of frontier) {
-      if (f.price_eur <= p) best = f.rating;
-      else break;
-    }
-    return best;
-  };
-
-  // Filter BEFORE grouping for Bonus modes so a promoted offer at one store is never
-  // discarded just because another store had a cheaper non-promoted regular price.
-  let universe = landscapeUniverse;
-  let dedupedNextWeekDeals = [];
-  if (bonusMode === "this_week" || bonusMode === "next_week") {
-    const rawMatchingDeals = storeScoped.filter(
-      (w) =>
-        w.wine_type === state.wineType &&
-        activeStyleDef.match(w) &&
-        matchesBonus(w, bonusMode)
-    );
-    const dedupedDeals = deduplicateByVivino(rawMatchingDeals);
-    if (bonusMode === "next_week") {
-      dedupedNextWeekDeals = [...dedupedDeals].sort(
-        (a, b) =>
-          a.price_eur - b.price_eur ||
-          b.rating - a.rating ||
-          (b.ratings_count || 0) - (a.ratings_count || 0)
-      );
-    }
-    const dealByGroupKey = new Map();
-    const dealPassthrough = [];
-    for (const d of dedupedDeals) {
-      const gk = getWineGroupKey(d);
-      if (gk) dealByGroupKey.set(gk, d);
-      else dealPassthrough.push(d);
-    }
-
-    const replacedKeys = new Set();
-    const merged = [];
-    for (const w of landscapeUniverse) {
-      const gk = getWineGroupKey(w);
-      if (gk && dealByGroupKey.has(gk)) {
-        merged.push(dealByGroupKey.get(gk));
-        replacedKeys.add(gk);
-      } else {
-        merged.push(w);
-      }
-    }
-    for (const [gk, d] of dealByGroupKey.entries()) {
-      if (!replacedKeys.has(gk)) merged.push(d);
-    }
-    for (const d of dealPassthrough) {
-      if (!merged.some((m) => String(m.sku) === String(d.sku))) merged.push(d);
-    }
-    merged.sort(
-      (a, b) =>
-        a.price_eur - b.price_eur ||
-        b.rating - a.rating ||
-        (b.ratings_count || 0) - (a.ratings_count || 0)
-    );
-    universe = merged;
-  }
-
-  // Re-evaluate market frontier when promoted offers enter the universe
-  if (bonusMode !== "all") {
-    frontier.length = 0;
-    let rBest = -Infinity;
-    for (const w of universe) {
-      if (w.rating < MIN_TOP_PICK_RATING) continue;
-      if (w.rating > rBest) {
-        frontier.push(w);
-        rBest = w.rating;
-      }
-    }
-  }
-
-  // In next_week mode, evaluate top-pick Bonus deals against the next-week deals frontier
-  // (still enforcing MIN_TOP_PICK_RATING = 3.5★ and BAND_EPS = 0.15★) so strong next-week
-  // deals surface even when non-bonus everyday bottles at other shops sit higher, while
-  // keeping marketFrontierAt available for honest gap reporting on background bottles.
-  const marketFrontierAt = (p) => {
-    let best = 0;
-    for (const f of frontier) {
-      if (f.price_eur <= p) best = f.rating;
-      else break;
-    }
-    return best;
-  };
-
-  let activeFrontier = frontier;
-  if (bonusMode === "next_week") {
-    const dealsFrontier = [];
-    let dBest = -Infinity;
-    for (const w of dedupedNextWeekDeals) {
-      if (w.rating < MIN_TOP_PICK_RATING) continue;
-      if (w.rating > dBest) {
-        dealsFrontier.push(w);
-        dBest = w.rating;
-      }
-    }
-    activeFrontier = dealsFrontier;
-  }
-
-  const activeFrontierAt = (p) => {
-    let best = 0;
-    for (const f of activeFrontier) {
       if (f.price_eur <= p) best = f.rating;
       else break;
     }
@@ -854,15 +769,9 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
 
   const stackSeen = new Map();
   const points = universe.map((w) => {
-    const dealMatch = matchesBonus(w, bonusMode);
-    const isNextWeekNonDeal = bonusMode === "next_week" && !dealMatch;
-    const top = isNextWeekNonDeal ? marketFrontierAt(w.price_eur) : activeFrontierAt(w.price_eur);
+    const top = frontierAt(w.price_eur);
     const gap = +(Math.max(0, top - w.rating)).toFixed(2);
-    const inBand =
-      !isNextWeekNonDeal &&
-      w.rating >= MIN_TOP_PICK_RATING &&
-      top > 0 &&
-      gap <= BAND_EPS + 1e-9;
+    const inBand = w.rating >= MIN_TOP_PICK_RATING && top > 0 && gap <= BAND_EPS + 1e-9;
 
     // Budget classification uses the exact same 750 ml-normalized price plotted on the X-axis,
     // so no bottle plotted inside [min, max] is ever drawn as an "Outside budget" hollow ring.
@@ -870,7 +779,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
       (isUnboundedMin || w.price_eur >= effMin - 1e-9) &&
       (isUnboundedMax || w.price_eur <= effMax + 1e-9);
 
-    const inSelection = inBand && inPriceWindow && dealMatch;
+    const inSelection = inBand && inPriceWindow;
 
     const bucketKey = `${Math.round(w.price_eur * 4)}_${w.rating.toFixed(1)}`;
     const stackIndex = stackSeen.get(bucketKey) || 0;
@@ -882,7 +791,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
       gap,
       inBand,
       inPriceWindow,
-      matchesDeal: dealMatch,
+      matchesDeal: true,
       inSelection,
       stackIndex,
       styleInfo: getBottleStyle(w),
@@ -918,7 +827,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
   const lowerRatedCount = points.length - bandPoints.length;
 
   let dominatedBy = null;
-  if (!tableRows.length && bonusMode === "all" && frontier.length && !isUnboundedMin) {
+  if (!tableRows.length && frontier.length && !isUnboundedMin) {
     const cheaperWinners = frontier.filter((f) => f.price_eur < effMin - 1e-9);
     if (cheaperWinners.length) {
       dominatedBy = cheaperWinners[cheaperWinners.length - 1];
@@ -934,8 +843,8 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
     styleCounts,
     activeStyleDef,
     universe: points,
-    frontier: activeFrontier,
-    frontierAt: activeFrontierAt,
+    frontier,
+    frontierAt,
     bandPoints,
     listedKeys,
     inBandKeys,

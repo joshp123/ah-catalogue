@@ -785,9 +785,9 @@ function renderPriceAndBonusControls(vm) {
 
   const previewBanner = $("next-week-banner");
   if (appState.bonusMode === "next_week") {
-    const startLabel = vm.nextWeekStartDate ? ` starting ${formatShortDate(vm.nextWeekStartDate)}` : "";
+    const startLabel = vm.nextWeekStartDate ? ` from ${formatShortDate(vm.nextWeekStartDate)}` : "";
     $("next-week-banner-text").textContent =
-      `Previewing next week's Bonus offers${startLabel}. These prices are not active yet.`;
+      `Previewing next week's Bonus prices${startLabel} (Albert Heijn, Gall & Gall, and Dirk; regular prices elsewhere).`;
     previewBanner.hidden = false;
   } else {
     previewBanner.hidden = true;
@@ -937,25 +937,8 @@ function renderTableAndMobile(vm) {
     empty.hidden = false;
     const rangeTxt = formatPriceRange(vm);
     const resetBtn = $("reset-range-btn");
-    resetBtn.dataset.action = "reset_all";
-    if (appState.bonusMode === "this_week") {
-      $("empty-msg").textContent = `No Bonus top picks this week (${rangeTxt}).`;
-      resetBtn.textContent = "Show all prices";
-      resetBtn.dataset.action = "all_prices";
-    } else if (appState.bonusMode === "next_week") {
-      if (vm.bandPoints.length > 0 && !(vm.isUnboundedMin && vm.isUnboundedMax)) {
-        const n = vm.bandPoints.length;
-        const lowest = vm.bandPoints.reduce((m, p) => (p.price_eur < m ? p.price_eur : m), Infinity);
-        const startHint = Number.isFinite(lowest) ? ` starting at €${lowest.toFixed(2)}` : "";
-        $("empty-msg").textContent =
-          `No next-week Bonus top picks (${rangeTxt}). ${n} ${n === 1 ? "pick is" : "picks are"} available at other prices${startHint}.`;
-        resetBtn.textContent = "Show all prices";
-        resetBtn.dataset.action = "all_prices";
-      } else {
-        $("empty-msg").textContent = `No next-week Bonus top picks (${rangeTxt}) at your selected shops.`;
-        resetBtn.textContent = "Show this week's wines";
-      }
-    } else if (vm.dominatedBy) {
+    resetBtn.dataset.action = "all_prices";
+    if (vm.dominatedBy) {
       $("empty-msg").textContent =
         `No bottle (${rangeTxt}) beats ${vm.dominatedBy.title} (${formatStore(vm.dominatedBy)}, ${vm.dominatedBy.rating.toFixed(1)}★ at €${vm.dominatedBy.price_eur.toFixed(2)}).`;
       resetBtn.textContent = "Show all prices";
@@ -1589,7 +1572,7 @@ function wireEvents() {
   }
 
   $("next-week-exit-btn").addEventListener("click", () => {
-    dispatch({ type: "SET_BONUS_MODE", bonusMode: "all" });
+    dispatch({ type: "SET_BONUS_MODE", bonusMode: "current" });
   });
 
   $("basket-clear-btn").addEventListener("click", () => dispatch({ type: "CLEAR_BASKET" }));

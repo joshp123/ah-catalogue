@@ -56,7 +56,7 @@ function makeStateWithWines(wines, overrides = {}) {
   return { ...st, ...overrides };
 }
 
-test("Filter BEFORE grouping: Bonus offer at AH survives when another store is cheaper at regular price", () => {
+test("This week's Bonus picks cheapest shop per wine across regular and active Bonus prices", () => {
   const jumboRegular = makeWine({
     sku: "jumbo:10",
     store: "jumbo",
@@ -65,29 +65,37 @@ test("Filter BEFORE grouping: Bonus offer at AH survives when another store is c
     regular_price_eur: 8.99,
     rating: 4.2,
   });
-  const ahBonus = makeWine({
+  const ahBonusCheaper = makeWine({
     sku: 1001,
     ah_sku: 1001,
     store: "ah",
     vivino_wine_id: 555,
-    price_eur: 9.49,
+    price_eur: 7.49,
     regular_price_eur: 11.99,
-    promo_price_eur: 9.49,
+    promo_price_eur: 7.49,
     is_offer: true,
     bonus_start_date: "2026-11-23",
     bonus_end_date: "2026-11-29",
     rating: 4.2,
   });
 
-  let st = makeStateWithWines([jumboRegular, ahBonus]);
+  let st = makeStateWithWines([jumboRegular, ahBonusCheaper]);
   st = reduce(st, { type: "SET_PRICE_PRESET", presetId: "all" });
-  st = reduce(st, { type: "SET_BONUS_MODE", bonusMode: "this_week" });
 
-  const vm = computeViewModel(st, "2026-11-28");
-  assert.equal(vm.tableRows.length, 1);
-  assert.equal(vm.tableRows[0].store, "ah");
-  assert.equal(vm.tableRows[0].price_eur, 9.49);
-  assert.equal(vm.tableRows[0].is_offer, true);
+  // This week: AH Bonus €7.49 beats Jumbo €8.99
+  const vmThis = computeViewModel(st, "2026-11-28");
+  assert.equal(vmThis.tableRows.length, 1);
+  assert.equal(vmThis.tableRows[0].store, "ah");
+  assert.equal(vmThis.tableRows[0].price_eur, 7.49);
+  assert.equal(vmThis.tableRows[0].is_offer, true);
+
+  // Next week: AH promo expires Sun 29 Nov -> reverts to €11.99 so Jumbo €8.99 wins
+  st = reduce(st, { type: "SET_BONUS_MODE", bonusMode: "next_week" });
+  const vmNext = computeViewModel(st, "2026-11-28");
+  assert.equal(vmNext.tableRows.length, 1);
+  assert.equal(vmNext.tableRows[0].store, "jumbo");
+  assert.equal(vmNext.tableRows[0].price_eur, 8.99);
+  assert.equal(vmNext.tableRows[0].is_offer, false);
 });
 
 test("Enforces promo end dates (bonus_end_date and upcoming_bonus.end_date)", () => {
@@ -136,13 +144,13 @@ test("Enforces promo end dates (bonus_end_date and upcoming_bonus.end_date)", ()
   assert.equal(afterNext.is_next_week_preview, false);
 });
 
-test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1★ deals while excluding 3.3★ junk and non-drops)", () => {
-  const frontierWinner = makeWine({
+test("Next week's Bonus uses the true next-week market frontier (never recommends worse wine just because it is on sale)", () => {
+  const everydayWinner = makeWine({
     sku: "dirk:1",
     store: "dirk",
     vivino_wine_id: 101,
-    price_eur: 5.99,
-    regular_price_eur: 5.99,
+    price_eur: 7.99,
+    regular_price_eur: 7.99,
     rating: 4.3,
   });
   const weakNextWeek = makeWine({
@@ -159,7 +167,7 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
       end_date: "2026-12-06",
     },
   });
-  const midNextWeek = makeWine({
+  const beatenNextWeek = makeWine({
     sku: 202,
     ah_sku: 202,
     store: "ah",
@@ -168,7 +176,7 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
     regular_price_eur: 8.49,
     rating: 3.7,
     upcoming_bonus: {
-      price_eur: 5.99,
+      price_eur: 6.49,
       start_date: "2026-11-30",
       end_date: "2026-12-06",
     },
@@ -176,29 +184,15 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
   const strongNextWeek = makeWine({
     sku: 203,
     ah_sku: 203,
-    store: "ah",
+    store: "gall",
     vivino_wine_id: 204,
-    price_eur: 10.99,
-    regular_price_eur: 10.99,
+    price_eur: 7.99,
+    regular_price_eur: 7.99,
     rating: 4.1,
     upcoming_bonus: {
-      price_eur: 7.99,
+      price_eur: 5.99,
       start_date: "2026-11-30",
-      end_date: "2026-12-06",
-    },
-  });
-  const dominatedNextWeek = makeWine({
-    sku: 204,
-    ah_sku: 204,
-    store: "ah",
-    vivino_wine_id: 205,
-    price_eur: 12.99,
-    regular_price_eur: 12.99,
-    rating: 3.6,
-    upcoming_bonus: {
-      price_eur: 9.99,
-      start_date: "2026-11-30",
-      end_date: "2026-12-06",
+      end_date: "2026-12-13",
     },
   });
   const nonDropNextWeek = makeWine({
@@ -207,7 +201,7 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
     vivino_wine_id: 206,
     price_eur: 6.99,
     regular_price_eur: 6.99,
-    rating: 4.0,
+    rating: 3.8,
     upcoming_bonus: {
       price_eur: 6.99,
       start_date: "2026-11-30",
@@ -216,11 +210,10 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
   });
 
   let st = makeStateWithWines([
-    frontierWinner,
+    everydayWinner,
     weakNextWeek,
-    midNextWeek,
+    beatenNextWeek,
     strongNextWeek,
-    dominatedNextWeek,
     nonDropNextWeek,
   ]);
   st = reduce(st, { type: "SET_PRICE_PRESET", presetId: "all" });
@@ -228,13 +221,13 @@ test("Bonus (next week) uses the next-week deals frontier (surfaces 3.7★–4.1
 
   const vm = computeViewModel(st, "2026-11-28");
   const skus = vm.tableRows.map((r) => r.sku);
-  assert.deepEqual(skus, [203, 202]);
+  assert.deepEqual(skus, ["dirk:1", 203]);
   assert.equal(vm.listedKeys.has("201"), false, "3.3★ below 3.5★ floor is excluded");
-  assert.equal(vm.listedKeys.has("204"), false, "3.6★ dominated by 4.1★ cheaper deal is excluded");
-  assert.equal(vm.listedKeys.has("aldi:nd"), false, "non-drop upcoming_bonus is excluded");
-  assert.equal(vm.listedKeys.has("dirk:1"), false, "non-deal regular bottle stays out of table & band");
-  assert.equal(vm.bandPoints.some((p) => p.sku === "dirk:1"), false);
-  assert.equal(vm.dealCounts.next_week, 4, "non-drop upcoming_bonus excluded from dealCounts.next_week");
+  assert.equal(vm.listedKeys.has("202"), false, "3.7★ at €6.49 beaten by 4.1★ at €5.99 is excluded");
+  assert.equal(vm.listedKeys.has("dirk:1"), true, "everyday 4.3★ winner remains on true next-week frontier");
+  assert.equal(vm.listedKeys.has("203"), true, "4.1★ next-week Bonus at €5.99 earns a spot on the frontier");
+  assert.equal(vm.tableRows.find((r) => r.sku === 203).is_next_week_preview, true);
+  assert.equal(vm.dealCounts.next_week, 3, "non-drop upcoming_bonus excluded from dealCounts.next_week");
 });
 
 test("Rating floor (>= 3.5★): a 2.6★ cheapest bottle is never marked a top pick", () => {
