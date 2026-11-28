@@ -1,10 +1,14 @@
-/* Single closed token contract for Albert Wine (Theme #3: Full Burgundy Canvas & Wine Labels). */
+/* Closed design-token contract for Albert Wine.
+ * This is the ONLY file allowed to contain raw font-size px, border-radius px,
+ * and #hex / rgb() / rgba() colour literals. Enforced by scripts/check_tokens.py.
+ */
 
 :root {
   /* Surfaces */
   --bg-page: #4d0b1d;
   --bg-header: #340713;
   --bg-surface: #f6efe2;
+  --bg-surface-bright: #ffffff;
   --bg-subtle: #ebe2d2;
   --bg-hover: #efe6d6;
   --bg-selected: #eadbc6;
@@ -14,6 +18,7 @@
   --outer-chip-border: #84263f;
   --outer-chip-hover: #741830;
   --outer-ink: #fbf5ea;
+  --outer-ink-bright: #ffffff;
   --outer-muted: #dfb5bf;
   --header-input-bg: #4d0b1d;
   --header-input-border: #7a2339;
@@ -28,10 +33,11 @@
   --line: #e5dbc9;
   --line-strong: #c5b5a2;
 
-  /* Semantic wine accent (default: Red; overridden by body[data-wine-type]) */
+  /* Semantic wine accent (overridden per colour tab on body[data-wine-type]) */
   --wine: #8a0e28;
   --wine-hover: #69091d;
-  --wine-tab-accent: #ff7900;
+  --wine-tab-accent: #e03152;
+  --wine-ink: #ffffff;
 
   /* Fixed wine-type dot colours for header tabs */
   --dot-red: #c92444;
@@ -43,37 +49,58 @@
   --handle: #2b0610;
   --dot-below: #c2b3b7;
   --grid: #e5dbc9;
+  --axis-line: #c5b5a2;
+  --axis-text: #6f5058;
+  --chart-window-fill: rgba(77, 11, 29, 0.065);
+  --bottle-placeholder: #cbbba8;
 
-  /* Albert Heijn Bonus orange (strictly for Bonus deals & active outer chip) */
+  /* Albert Heijn Bonus orange (strictly for Bonus deals) */
   --bonus: #ff7900;
   --bonus-hover: #e56a00;
   --bonus-ink: #ffffff;
+  --bonus-tint: #fff4e5;
+  --bonus-tint-border: #f0c080;
 
-  /* Typography */
+  /* Overlays & elevation */
+  --scrim: rgba(20, 4, 9, 0.56);
+  --shadow-sm: 0 1px 2px rgba(31, 13, 18, 0.14);
+  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.30);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.40);
+  --shadow-sheet: 0 -10px 32px rgba(0, 0, 0, 0.45);
+
+  /* Typography — strictly 5 font sizes */
   --font-display: "Young Serif", Georgia, serif;
   --font-sans: "Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 
   --text-xs: 12px;
   --text-sm: 13.5px;
-  --text-base: 14.5px;
-  --text-md: 15.5px;
+  --text-base: 15px;
   --text-lg: 19px;
-  --text-title: 27px;
+  --text-title: 26px;
 
-  /* Radii */
+  /* Radii — strictly 3 box radii + 999px for circles/dots */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-pill: 999px;
 
-  /* Spacing */
+  /* Spacing — strictly 6 steps */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+
+  /* Control geometry — strictly 1 control height */
+  --control-h: 34px;
   --max-width: 1180px;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --control-h: 36px;
+  }
 }
 
 body[data-wine-type="red"] {

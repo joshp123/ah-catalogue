@@ -1,17 +1,20 @@
 /**
- * Explicit single finite state store and pure reducer for Albert Wine.
+ * Explicit finite state machine and pure reducer for Albert Wine.
  *
- * Every UI invariant is enforced here so the view layer stays a pure, thin
- * projection of state with zero implicit state machines:
- * - `selectedStores` is ALWAYS a non-empty subset of `catalog.availableStores`.
- * - `priceRange.min` / `priceRange.max` use `null` for unbounded ends (never
- *   mutated inside render).
- * - `dealView` is an explicit 3-way mode: `"all" | "on_offer" | "next_week"`.
- * - `getStructureKey(state)` deterministically signals when the SVG chart
- *   requires a full rebuild vs fast in-place visual update.
+ * Enforced invariants:
+ * - `selectedStores` is ALWAYS a non-empty subset of `catalog.availableStores`
+ *   and persists across reloads via localStorage.
+ * - `bonusMode` is an explicit 3-way enum: `"all" | "this_week" | "next_week"`.
+ * - `priceWindow` uses `{ min, max, presetId }` with `null` for unbounded ends.
+ * - Modals/overlays (`storeSheetOpen`, `styleSheetOpen`, `searchOverlay.open`,
+ *   `detailBottleKey`) are mutually exclusive via explicit transitions.
+ * - `basket` is AH-only and NEVER admits next-week preview prices.
+ * - Failed extra-stores fetch stays retryable (`extraStatus: "error"`).
  */
 
 import { PRICE_PRESETS, STORES, getStoreMeta } from "./core.js";
+
+const STORAGE_KEY_STORES = "albertwine_selected_stores_v1";
 
 const HTML_ESCAPE_MAP = {
   "&": "&amp;",
@@ -29,7 +32,9 @@ export function escapeHtml(value) {
 export function safeHttpUrl(url) {
   if (!url || typeof url !== "string") return null;
   try {
-    const parsed = new URL(url, window.location.origin);
+    const origin =
+      typeof window !== "undefined" && window.location ? window.location.origin : "https://albertwine.jjpcodes.com";
+    const parsed = new URL(url, origin);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
       return parsed.href;
     }
@@ -39,31 +44,62 @@ export function safeHttpUrl(url) {
   return null;
 }
 
-export function createInitialState() {
+export function loadPersistedStores(storage = typeof localStorage !== "undefined" ? localStorage : null) {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STORAGE_KEY_STORES);
+    if (!raw) return null;
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || !arr.length) return null;
+    return arr.filter((id) => typeof id === "string");
+  } catch {
+    return null;
+  }
+}
+
+export function persistSelectedStores(storeSet, storage = typeof localStorage !== "undefined" ? localStorage : null) {
+  if (!storage || !storeSet || storeSet.size === 0) return;
+  try {
+    storage.setItem(STORAGE_KEY_STORES, JSON.stringify([...storeSet]));
+  } catch {
+    // Ignore private-mode storage quota errors
+  }
+}
+
+export function createInitialState(persistedStores = null) {
+  const initialSaved = Array.isArray(persistedStores) && persistedStores.length ? persistedStores : null;
   return {
     catalog: {
       wines: [],
       bySku: new Map(),
       summary: null,
+      version: 0,
       superLoaded: false,
       extraLoaded: false,
+      extraStatus: "idle", // "idle" | "loading" | "loaded" | "error"
+      extraError: null,
       availableStores: [],
     },
     wineType: "red",
-    styleFilter: "all",
-    selectedStores: new Set(),
-    priceRange: {
+    styleId: "all",
+    selectedStores: new Set(initialSaved || []),
+    hasPersistedStores: Boolean(initialSaved),
+    priceWindow: {
       min: null,
-      max: 20,
-      presetId: "under20",
+      max: 8,
+      presetId: "under8",
     },
-    dealView: "all", // "all" | "on_offer" | "next_week"
+    bonusMode: "all", // "all" | "this_week" | "next_week"
     sortBy: "rating", // "rating" | "price"
-    dropdownOpen: false,
-    hoveredSku: null,
-    drawerSku: null,
-    searchedSku: null,
-    ahBasket: new Map(), // ah_sku (number) -> { sku, title, price_eur, qty }
+    searchOverlay: {
+      open: false,
+      query: "",
+    },
+    storeSheetOpen: false,
+    storePickerCleared: false,
+    styleSheetOpen: false,
+    detailBottleKey: null,
+    basket: new Map(), // ah_sku (number) -> { sku, title, price_eur, qty }
   };
 }
 
@@ -99,17 +135,33 @@ export function reduce(state, action) {
       const incoming = action.wines || [];
       const nextBySku = new Map(state.catalog.bySku);
       const nextWines = [...state.catalog.wines];
+      let added = 0;
       for (const w of incoming) {
         const key = String(w.sku);
         if (nextBySku.has(key)) continue;
         nextBySku.set(key, w);
         nextWines.push(w);
+        added += 1;
       }
       const nextSummary = action.summary !== undefined ? action.summary : state.catalog.summary;
-      const nextSuperLoaded = action.superLoaded !== undefined ? action.superLoaded : state.catalog.superLoaded;
-      const nextExtraLoaded = action.extraLoaded !== undefined ? action.extraLoaded : state.catalog.extraLoaded;
-      const availableStores = computeAvailableStores(nextWines, nextSummary);
+      const nextSuperLoaded =
+        action.superLoaded !== undefined ? action.superLoaded : state.catalog.superLoaded;
+      const nextExtraLoaded =
+        action.extraLoaded !== undefined ? action.extraLoaded : state.catalog.extraLoaded;
+      const nextExtraStatus =
+        action.extraStatus !== undefined
+          ? action.extraStatus
+          : nextExtraLoaded
+            ? "loaded"
+            : state.catalog.extraStatus;
+      const nextExtraError =
+        action.extraError !== undefined
+          ? action.extraError
+          : nextExtraLoaded
+            ? null
+            : state.catalog.extraError;
 
+      const availableStores = computeAvailableStores(nextWines, nextSummary);
       const wasEmpty = state.selectedStores.size === 0;
       const nextSelected = wasEmpty
         ? defaultSelectedStores(availableStores)
@@ -121,11 +173,27 @@ export function reduce(state, action) {
           wines: nextWines,
           bySku: nextBySku,
           summary: nextSummary,
+          version: state.catalog.version + (added > 0 || action.summary !== undefined ? 1 : 0),
           superLoaded: nextSuperLoaded,
           extraLoaded: nextExtraLoaded,
+          extraStatus: nextExtraStatus,
+          extraError: nextExtraError,
           availableStores,
         },
         selectedStores: nextSelected,
+      };
+    }
+
+    case "EXTRA_LOAD_STATE": {
+      return {
+        ...state,
+        catalog: {
+          ...state.catalog,
+          extraStatus: action.status,
+          extraError: action.error ?? null,
+          // Never mark extraLoaded=true on error so it stays retryable
+          extraLoaded: action.status === "loaded" ? true : state.catalog.extraLoaded,
+        },
       };
     }
 
@@ -134,24 +202,31 @@ export function reduce(state, action) {
       return {
         ...state,
         wineType: action.wineType,
-        styleFilter: "all",
-        hoveredSku: null,
-        searchedSku: null,
+        styleId: "all",
+        styleSheetOpen: false,
       };
     }
 
     case "SET_STYLE": {
-      if (state.styleFilter === action.styleFilter) return state;
+      if (state.styleId === action.styleId && !state.styleSheetOpen) return state;
       return {
         ...state,
-        styleFilter: action.styleFilter,
-        hoveredSku: null,
+        styleId: action.styleId,
+        styleSheetOpen: false,
       };
     }
 
     case "TOGGLE_STORE": {
       const sid = action.storeId;
       if (!state.catalog.availableStores.includes(sid)) return state;
+      if (state.storePickerCleared) {
+        if (!action.checked) return state;
+        return {
+          ...state,
+          selectedStores: new Set([sid]),
+          storePickerCleared: false,
+        };
+      }
       const next = new Set(state.selectedStores);
       if (action.checked) {
         next.add(sid);
@@ -165,14 +240,43 @@ export function reduce(state, action) {
       };
     }
 
+    case "CLEAR_STORE_PICKER": {
+      if (state.storePickerCleared) return state;
+      return {
+        ...state,
+        storePickerCleared: true,
+      };
+    }
+
+    case "SELECT_ONLY_STORE": {
+      const sid = action.storeId;
+      if (!state.catalog.availableStores.includes(sid)) return state;
+      return {
+        ...state,
+        selectedStores: new Set([sid]),
+        storePickerCleared: false,
+      };
+    }
+
     case "TOGGLE_STORE_GROUP": {
-      const grpIds = state.catalog.availableStores.filter((id) => getStoreMeta(id).group === action.groupId);
+      const grpIds = state.catalog.availableStores.filter(
+        (id) => getStoreMeta(id).group === action.groupId
+      );
       if (!grpIds.length) return state;
+      if (state.storePickerCleared) {
+        return {
+          ...state,
+          selectedStores: new Set(grpIds),
+          storePickerCleared: false,
+        };
+      }
       const allOn = grpIds.every((id) => state.selectedStores.has(id));
       const next = new Set(state.selectedStores);
       if (allOn) {
         const remaining = [...next].filter((id) => !grpIds.includes(id));
-        if (remaining.length === 0) return state;
+        if (remaining.length === 0) {
+          return { ...state, storePickerCleared: true };
+        }
         return { ...state, selectedStores: new Set(remaining) };
       }
       for (const id of grpIds) next.add(id);
@@ -183,6 +287,7 @@ export function reduce(state, action) {
       return {
         ...state,
         selectedStores: defaultSelectedStores(state.catalog.availableStores),
+        storePickerCleared: false,
       };
     }
 
@@ -190,6 +295,7 @@ export function reduce(state, action) {
       return {
         ...state,
         selectedStores: new Set(state.catalog.availableStores),
+        storePickerCleared: false,
       };
     }
 
@@ -198,7 +304,7 @@ export function reduce(state, action) {
       if (!preset) return state;
       return {
         ...state,
-        priceRange: { min: preset.min, max: preset.max, presetId: preset.id },
+        priceWindow: { min: preset.min, max: preset.max, presetId: preset.id },
       };
     }
 
@@ -214,16 +320,17 @@ export function reduce(state, action) {
       }
       return {
         ...state,
-        priceRange: { min, max, presetId: "custom" },
+        priceWindow: { min, max, presetId: "custom" },
       };
     }
 
-    case "SET_DEAL_VIEW": {
-      const nextView = action.dealView;
-      if (!["all", "on_offer", "next_week"].includes(nextView)) return state;
+    case "SET_BONUS_MODE": {
+      const nextMode = action.bonusMode;
+      if (!["all", "this_week", "next_week"].includes(nextMode)) return state;
+      if (state.bonusMode === nextMode) return state;
       return {
         ...state,
-        dealView: nextView,
+        bonusMode: nextMode,
       };
     }
 
@@ -232,64 +339,96 @@ export function reduce(state, action) {
       return { ...state, sortBy: action.sortBy };
     }
 
-    case "SET_DROPDOWN_OPEN": {
-      if (state.dropdownOpen === action.open) return state;
-      return { ...state, dropdownOpen: action.open };
-    }
-
-    case "SET_HOVERED_SKU": {
-      const nextSku = action.sku != null ? String(action.sku) : null;
-      if (state.hoveredSku === nextSku) return state;
-      return { ...state, hoveredSku: nextSku };
-    }
-
-    case "OPEN_DRAWER": {
+    case "SET_STORE_SHEET_OPEN": {
+      const open = Boolean(action.open);
+      if (state.storeSheetOpen === open && !state.storePickerCleared) return state;
       return {
         ...state,
-        drawerSku: action.sku != null ? String(action.sku) : null,
-        hoveredSku: null,
+        storeSheetOpen: open,
+        // Dismissing while cleared restores the previous valid selectedStores automatically
+        storePickerCleared: open ? state.storePickerCleared : false,
+        styleSheetOpen: open ? false : state.styleSheetOpen,
+        searchOverlay: open ? { ...state.searchOverlay, open: false } : state.searchOverlay,
+        detailBottleKey: open ? null : state.detailBottleKey,
       };
     }
 
-    case "CLOSE_DRAWER": {
-      if (state.drawerSku === null) return state;
-      return { ...state, drawerSku: null };
+    case "SET_STYLE_SHEET_OPEN": {
+      const open = Boolean(action.open);
+      if (state.styleSheetOpen === open) return state;
+      return {
+        ...state,
+        styleSheetOpen: open,
+        storeSheetOpen: open ? false : state.storeSheetOpen,
+        storePickerCleared: open ? false : state.storePickerCleared,
+        searchOverlay: open ? { ...state.searchOverlay, open: false } : state.searchOverlay,
+        detailBottleKey: open ? null : state.detailBottleKey,
+      };
     }
 
-    case "SELECT_SEARCH_BOTTLE": {
-      const bottle = action.bottle;
-      if (!bottle) return state;
-      const nextStores = new Set(state.selectedStores);
-      if (bottle.store && state.catalog.availableStores.includes(bottle.store)) {
-        nextStores.add(bottle.store);
+    case "SET_SEARCH_OVERLAY": {
+      const open = action.open !== undefined ? Boolean(action.open) : state.searchOverlay.open;
+      const query = action.query !== undefined ? String(action.query) : state.searchOverlay.query;
+      return {
+        ...state,
+        searchOverlay: { open, query },
+        storeSheetOpen: open ? false : state.storeSheetOpen,
+        storePickerCleared: open ? false : state.storePickerCleared,
+        styleSheetOpen: open ? false : state.styleSheetOpen,
+        detailBottleKey: open ? null : state.detailBottleKey,
+      };
+    }
+
+    case "OPEN_DETAIL": {
+      const key = action.key != null ? String(action.key) : null;
+      return {
+        ...state,
+        detailBottleKey: key,
+        storeSheetOpen: false,
+        storePickerCleared: false,
+        styleSheetOpen: false,
+        searchOverlay: { ...state.searchOverlay, open: false },
+      };
+    }
+
+    case "CLOSE_DETAIL": {
+      if (state.detailBottleKey === null) return state;
+      return { ...state, detailBottleKey: null };
+    }
+
+    case "CLOSE_ALL_SHEETS": {
+      if (
+        !state.storeSheetOpen &&
+        !state.storePickerCleared &&
+        !state.styleSheetOpen &&
+        !state.searchOverlay.open &&
+        state.detailBottleKey === null
+      ) {
+        return state;
       }
-      const validType = ["red", "white", "rose", "sparkling"].includes(bottle.wine_type);
       return {
         ...state,
-        selectedStores: nextStores,
-        wineType: validType ? bottle.wine_type : state.wineType,
-        styleFilter: validType ? "all" : state.styleFilter,
-        searchedSku: String(bottle.sku),
+        storeSheetOpen: false,
+        storePickerCleared: false,
+        styleSheetOpen: false,
+        searchOverlay: { ...state.searchOverlay, open: false },
+        detailBottleKey: null,
       };
     }
 
-    case "CLEAR_SEARCH_BOTTLE": {
-      if (state.searchedSku === null) return state;
-      return { ...state, searchedSku: null };
-    }
-
-    case "RESET_PRICE_AND_DEAL": {
+    case "RESET_PRICE_AND_BONUS": {
       return {
         ...state,
-        priceRange: { min: null, max: null, presetId: "all" },
-        dealView: "all",
+        priceWindow: { min: null, max: null, presetId: "all" },
+        bonusMode: "all",
       };
     }
 
-    case "TOGGLE_AH_BASKET": {
+    case "TOGGLE_BASKET": {
       const w = action.wine;
+      // Strictly AH-only; NEVER admit next-week preview prices into today's AH basket
       if (!w || !w.ah_sku || w.is_next_week_preview) return state;
-      const nextBasket = new Map(state.ahBasket);
+      const nextBasket = new Map(state.basket);
       if (nextBasket.has(w.ah_sku)) {
         nextBasket.delete(w.ah_sku);
       } else {
@@ -300,12 +439,12 @@ export function reduce(state, action) {
           qty: 1,
         });
       }
-      return { ...state, ahBasket: nextBasket };
+      return { ...state, basket: nextBasket };
     }
 
-    case "CLEAR_AH_BASKET": {
-      if (state.ahBasket.size === 0) return state;
-      return { ...state, ahBasket: new Map() };
+    case "CLEAR_BASKET": {
+      if (state.basket.size === 0) return state;
+      return { ...state, basket: new Map() };
     }
 
     default:
@@ -313,10 +452,20 @@ export function reduce(state, action) {
   }
 }
 
-export function getStructureKey(state) {
+export function getChartStructureKey(state, vm) {
   const storesKey = [...state.selectedStores].sort().join(",");
-  const pricePhase = state.dealView === "next_week" ? "next" : "now";
-  return `${state.wineType}|${state.styleFilter}|${pricePhase}|${storesKey}|${state.catalog.wines.length}`;
+  return [
+    state.wineType,
+    state.styleId,
+    state.bonusMode,
+    storesKey,
+    state.catalog.version,
+    vm.axisMaxPrice,
+    vm.axisClamped ? "c" : "u",
+    vm.axisMinRating,
+    vm.axisMinClamped ? "mc" : "mu",
+    vm.axisMaxRating,
+  ].join("|");
 }
 
 export function needsExtraStores(storeSet) {
