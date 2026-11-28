@@ -73,12 +73,14 @@
               <input type="number" id="max-price-input" min="3" max="75" step="1" aria-label="Maximum price in euros" />
             </label>
           </div>
-          <div class="bonus-group" id="bonus-group" role="group" aria-label="Bonus filter">
-            <button type="button" class="bonus-seg active" data-bonus="all" aria-pressed="true">All</button>
-            <button type="button" class="bonus-seg" data-bonus="this_week" aria-pressed="false">
-              <span class="bonus-seg-dot"></span><span>This week</span>
+          <div class="bonus-actions" id="bonus-group" role="group" aria-label="Bonus filter">
+            <button type="button" class="bonus-toggle" id="bonus-this-week" data-bonus="this_week" aria-pressed="false">
+              <span class="bonus-toggle-dot"></span>
+              <span>Bonus only</span>
             </button>
-            <button type="button" class="bonus-seg" data-bonus="next_week" aria-pressed="false">Next week</button>
+            <button type="button" class="bonus-toggle bonus-toggle-next" id="bonus-next-week" data-bonus="next_week" aria-pressed="false">
+              <span>Next week's bonus</span>
+            </button>
           </div>
         </div>
         <div class="window-count" id="window-count"></div>

@@ -189,7 +189,7 @@ function renderLegendAndTakeaway(vm) {
         `<span class="lg-item"><span class="lg-store-dot" style="background:${s.color}"></span><span>${s.shortLabel}${cnt > 0 ? ` (${cnt})` : ""}</span></span>`
       );
     }
-    parts.push(`<span class="lg-item"><span class="lg-dot-bonus-ring"></span><span>Deal</span></span>`);
+    parts.push(`<span class="lg-item"><span class="lg-dot-bonus-ring"></span><span>Bonus</span></span>`);
   } else {
     parts.push(
       `<span class="lg-item"><span class="lg-dot-solid"></span><span>In range (${vm.tableRows.length})</span></span>`,
@@ -247,7 +247,7 @@ function renderPresetsAndInputs(vm) {
   if (document.activeElement !== minIn) minIn.value = String(displayMin);
   if (document.activeElement !== maxIn) maxIn.value = String(displayMax);
 
-  for (const btn of document.querySelectorAll("#bonus-group .bonus-seg")) {
+  for (const btn of document.querySelectorAll("#bonus-group .bonus-toggle")) {
     const isAct = btn.dataset.bonus === state.bonusMode;
     btn.classList.toggle("active", isAct);
     btn.setAttribute("aria-pressed", String(isAct));
@@ -746,10 +746,10 @@ function render({ rebuildChart = true } = {}) {
 }
 
 function wireEvents() {
-  for (const btn of document.querySelectorAll("#bonus-group .bonus-seg")) {
+  for (const btn of document.querySelectorAll("#bonus-group .bonus-toggle")) {
     btn.addEventListener("click", () => {
-      const nextMode = btn.dataset.bonus;
-      if (state.bonusMode === nextMode) return;
+      const clicked = btn.dataset.bonus;
+      const nextMode = state.bonusMode === clicked ? "all" : clicked;
       const needsRebuild = state.bonusMode === "next_week" || nextMode === "next_week";
       state.bonusMode = nextMode;
       render({ rebuildChart: needsRebuild });
