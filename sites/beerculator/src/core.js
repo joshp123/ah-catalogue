@@ -1,10 +1,10 @@
 /**
- * Pure domain core for Beerculator (multi-store).
+ * Pure domain core for Beerculator (multi-store, NL + UK).
  * Zero DOM dependencies: additive drink tabs (Beer, Cider & radler, 0.0),
  * multi-select style checkboxes (with Fruit & pastry opt-in),
- * grouped store registry matching Albert Wine, active-today & next-week
- * Europe/Amsterdam offer resolution, 0.15★ dominance-trimmed best-value band,
- * cross-store pack deduplication, store-level band stats, sorting, and aisle lookup.
+ * country-aware store registries & currency (€ for NL, £ for UK),
+ * active-today & next-week offer resolution, 0.15★ dominance-trimmed
+ * best-value band, cross-store pack deduplication, sorting, and aisle lookup.
  */
 
 export const BAND_EPS = 0.15;
@@ -24,22 +24,49 @@ export const STORE_GROUPS = [
   { id: "specialist", label: "Specialists", defaultOn: false },
 ];
 
-export const STORES = [
-  { id: "ah", group: "supermarket", label: "Albert Heijn", shortLabel: "AH", color: "#0088d6" },
-  { id: "jumbo", group: "supermarket", label: "Jumbo", shortLabel: "Jumbo", color: "#c98800" },
-  { id: "dirk", group: "supermarket", label: "Dirk", shortLabel: "Dirk", color: "#d1232a" },
-  { id: "picnic", group: "supermarket", label: "Picnic", shortLabel: "Picnic", color: "#15803d" },
-  { id: "lidl", group: "supermarket", label: "Lidl", shortLabel: "Lidl", color: "#1d4ed8" },
-  { id: "aldi", group: "supermarket", label: "Aldi", shortLabel: "Aldi", color: "#0284c7" },
-  { id: "hanos", group: "wholesale", label: "HANOS", shortLabel: "HANOS", color: "#334155" },
-  { id: "sligro", group: "wholesale", label: "Sligro", shortLabel: "Sligro", color: "#3f6212" },
-  { id: "drankdozijn", group: "specialist", label: "Drankdozijn", shortLabel: "Drankdozijn", color: "#8c5a2b" },
-  { id: "beerrepublic", group: "specialist", label: "BeerRepublic", shortLabel: "BeerRepublic", color: "#c94a1c" },
-];
+export const STORES_BY_COUNTRY = {
+  nl: [
+    { id: "ah", group: "supermarket", label: "Albert Heijn", shortLabel: "AH", color: "#0088d6" },
+    { id: "jumbo", group: "supermarket", label: "Jumbo", shortLabel: "Jumbo", color: "#c98800" },
+    { id: "dirk", group: "supermarket", label: "Dirk", shortLabel: "Dirk", color: "#d1232a" },
+    { id: "picnic", group: "supermarket", label: "Picnic", shortLabel: "Picnic", color: "#15803d" },
+    { id: "lidl", group: "supermarket", label: "Lidl", shortLabel: "Lidl", color: "#1d4ed8" },
+    { id: "aldi", group: "supermarket", label: "Aldi", shortLabel: "Aldi", color: "#0284c7" },
+    { id: "hanos", group: "wholesale", label: "HANOS", shortLabel: "HANOS", color: "#334155" },
+    { id: "sligro", group: "wholesale", label: "Sligro", shortLabel: "Sligro", color: "#3f6212" },
+    { id: "drankdozijn", group: "specialist", label: "Drankdozijn", shortLabel: "Drankdozijn", color: "#8c5a2b" },
+    { id: "beerrepublic", group: "specialist", label: "BeerRepublic", shortLabel: "BeerRepublic", color: "#c94a1c" },
+  ],
+  gb: [
+    { id: "tesco_uk", group: "supermarket", label: "Tesco", shortLabel: "Tesco", color: "#00539f" },
+    { id: "sainsburys_uk", group: "supermarket", label: "Sainsbury's", shortLabel: "Sainsbury's", color: "#f06c00" },
+    { id: "asda_uk", group: "supermarket", label: "Asda", shortLabel: "Asda", color: "#5e9732" },
+    { id: "waitrose_uk", group: "supermarket", label: "Waitrose", shortLabel: "Waitrose", color: "#4e7a27" },
+    { id: "ms_uk", group: "supermarket", label: "M&S Foodhall", shortLabel: "M&S", color: "#1f2937" },
+    { id: "ocado_uk", group: "supermarket", label: "Ocado", shortLabel: "Ocado", color: "#6c2483" },
+    { id: "aldi_uk", group: "supermarket", label: "Aldi UK", shortLabel: "Aldi", color: "#0284c7" },
+    { id: "lidl_uk", group: "supermarket", label: "Lidl UK", shortLabel: "Lidl", color: "#1d4ed8" },
+  ],
+};
 
+export const STORES = [...STORES_BY_COUNTRY.nl, ...STORES_BY_COUNTRY.gb];
 export const ALL_STORE_IDS = STORES.map((s) => s.id);
-export const DEFAULT_STORE_IDS = STORES.filter((s) => s.group === "supermarket").map((s) => s.id);
+export const DEFAULT_STORE_IDS = STORES_BY_COUNTRY.nl.filter((s) => s.group === "supermarket").map((s) => s.id);
 const STORE_MAP = new Map(STORES.map((s) => [s.id, s]));
+
+export function getStoresForCountry(country = "nl") {
+  return STORES_BY_COUNTRY[country] || STORES_BY_COUNTRY.nl;
+}
+
+export function getDefaultStoreIds(country = "nl") {
+  return getStoresForCountry(country)
+    .filter((s) => s.group === "supermarket")
+    .map((s) => s.id);
+}
+
+export function getCurrencySymbol(country = "nl") {
+  return country === "gb" ? "£" : "€";
+}
 
 export function getStoreMeta(id) {
   return (
@@ -56,7 +83,7 @@ export function getStoreMeta(id) {
 export const STYLE_DEFS = {
   beer: [
     { id: "pils_lager", label: "Pils & lager", description: "Pilsners, helles, export, Mexican & dark lagers.", defaultOn: true },
-    { id: "blond", label: "Blond & golden", description: "Belgian blond, saison, golden ale, kölsch & amber ale.", defaultOn: true },
+    { id: "blond", label: "Blond & golden", description: "Belgian blond, saison, golden ale, bitter, kölsch & amber ale.", defaultOn: true },
     { id: "tripel_strong", label: "Tripel & strong", description: "Tripels, Belgian strong golden ales & bière brut.", defaultOn: true },
     { id: "dubbel_quad", label: "Dubbel & quad", description: "Dark abbey ales, quadrupels, barleywines & strong ales.", defaultOn: true },
     { id: "ipa", label: "IPA & pale ale", description: "West Coast, hazy/NEIPA, double/triple IPA & pale ales.", defaultOn: true },
@@ -122,13 +149,15 @@ export function getPrimaryTab(tabs) {
   return "na";
 }
 
-export function getAxisMeta(axis) {
+export function getAxisMeta(axis, country = "nl") {
+  const sym = getCurrencySymbol(country);
   if (axis === "ppu") {
     return {
       id: "ppu",
+      symbol: sym,
       title: "Price per unit of alcohol",
       definition: "1 unit = 10 ml of pure alcohol, about a 20 cl glass of 5% pils",
-      switchLabel: "· Back to €/L",
+      switchLabel: `· Back to ${sym}/L`,
       colLabel: "Price / unit",
       suffix: "/unit",
       minDom: 0.2,
@@ -138,46 +167,48 @@ export function getAxisMeta(axis) {
       ticks: [0.25, 0.4, 0.6, 1.0, 1.5, 2.5],
       presets: [
         { id: "all", label: "All", min: 0.2, max: 99 },
-        { id: "low", label: "Under €0.50", min: 0.2, max: 0.5 },
-        { id: "mid", label: "€0.50 to €1", min: 0.5, max: 1.0 },
-        { id: "high", label: "€1+", min: 1.0, max: 99 },
+        { id: "low", label: `Under ${sym}0.50`, min: 0.2, max: 0.5 },
+        { id: "mid", label: `${sym}0.50 to ${sym}1`, min: 0.5, max: 1.0 },
+        { id: "high", label: `${sym}1+`, min: 1.0, max: 99 },
       ],
-      fmt: (v) => `€${v.toFixed(2)}`,
-      fmtHandle: (v) => `€${v.toFixed(2)}/unit`,
+      fmt: (v) => `${sym}${v.toFixed(2)}`,
+      fmtHandle: (v) => `${sym}${v.toFixed(2)}/unit`,
       snap: (v) => Math.round(v * 20) / 20,
       minGap: 0.08,
       step: "0.05",
     };
   }
+  const midMax = country === "gb" ? 7.0 : 8.0;
   return {
     id: "ppl",
+    symbol: sym,
     title: "Price per litre",
     definition: "",
-    switchLabel: "· Compare €/unit",
+    switchLabel: `· Compare ${sym}/unit`,
     colLabel: "Price / litre",
     suffix: "/L",
     minDom: 1.0,
     maxDomCap: 35.0,
     defaultMin: 1.0,
-    defaultMax: 8.0,
+    defaultMax: midMax,
     ticks: [1.5, 2.5, 4, 6, 10, 16, 25],
     presets: [
       { id: "all", label: "All", min: 1.0, max: 99 },
-      { id: "low", label: "Under €3", min: 1.0, max: 3.0 },
-      { id: "mid", label: "€3 to €8", min: 3.0, max: 8.0 },
-      { id: "high", label: "€8+", min: 8.0, max: 99 },
+      { id: "low", label: `Under ${sym}3`, min: 1.0, max: 3.0 },
+      { id: "mid", label: `${sym}3 to ${sym}${midMax}`, min: 3.0, max: midMax },
+      { id: "high", label: `${sym}${midMax}+`, min: midMax, max: 99 },
     ],
-    fmt: (v) => `€${v.toFixed(2)}`,
-    fmtHandle: (v) => `€${v.toFixed(2)}/L`,
+    fmt: (v) => `${sym}${v.toFixed(2)}`,
+    fmtHandle: (v) => `${sym}${v.toFixed(2)}/L`,
     snap: (v) => Math.round(v * 4) / 4,
     minGap: 0.4,
     step: "0.5",
   };
 }
 
-export function getAmsterdamToday() {
+export function getAmsterdamToday(country = "nl") {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Amsterdam",
+    timeZone: country === "gb" ? "Europe/London" : "Europe/Amsterdam",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -194,16 +225,12 @@ export function safeHttpUrl(raw) {
   }
 }
 
-/**
- * Re-evaluate a pack's active price in Europe/Amsterdam time.
- * When previewNextWeek=true, evaluates upcoming_bonus offers at next week's price.
- */
-export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday(), { previewNextWeek = false } = {}) {
+export function resolvePackPricing(pk, abv, todayIso = getAmsterdamToday(), { previewNextWeek = false } = {}) {
   const reg = pk.regular_price_eur ?? (pk.price_was_eur || pk.price_eur);
   const curStart = pk.bonus_start_date || null;
   const curEnd = pk.bonus_end_date || null;
-  const curNotStarted = Boolean(curStart && curStart > todayNl);
-  const curExpired = Boolean(curEnd && curEnd < todayNl);
+  const curNotStarted = Boolean(curStart && curStart > todayIso);
+  const curExpired = Boolean(curEnd && curEnd < todayIso);
 
   let eur = pk.price_eur;
   let was = pk.price_was_eur;
@@ -220,8 +247,8 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday(), { pre
   if (upcoming && upcoming.price_eur) {
     const upStart = upcoming.start_date || null;
     const upEnd = upcoming.end_date || null;
-    const upStarted = Boolean(upStart && upStart <= todayNl);
-    const upExpired = Boolean(upEnd && upEnd < todayNl);
+    const upStarted = Boolean(upStart && upStart <= todayIso);
+    const upExpired = Boolean(upEnd && upEnd < todayIso);
     if (upStarted && !upExpired && (upcoming.min_qty || 1) <= 1) {
       eur = upcoming.price_eur;
       was = reg > eur ? reg : null;
@@ -229,7 +256,7 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday(), { pre
       upcoming = null;
     } else if (upExpired) {
       upcoming = null;
-    } else if (previewNextWeek && upStart && upStart > todayNl && upcoming.price_eur < reg) {
+    } else if (previewNextWeek && upStart && upStart > todayIso && upcoming.price_eur < reg) {
       eur = upcoming.price_eur;
       was = reg;
       isBonus = true;
@@ -284,12 +311,14 @@ export function getTabMeta(id) {
 }
 
 export function computeViewModel(allBeers, state) {
+  const country = state.country || "nl";
+  const countryStores = getStoresForCountry(country);
   const activeTabs = state.tabs;
   const primaryTab = getPrimaryTab(activeTabs);
   const canUsePpu = !activeTabs.has("na");
   const ax = canUsePpu ? state.axis : "ppl";
-  const meta = getAxisMeta(ax);
-  const todayNl = getAmsterdamToday();
+  const meta = getAxisMeta(ax, country);
+  const todayNl = getAmsterdamToday(country);
   const activeStores = state.stores;
   const previewNextWeek = state.bonusFilter === "next_week";
 
@@ -299,11 +328,11 @@ export function computeViewModel(allBeers, state) {
       availableStoresSet.add(pk.store || "ah");
     }
   }
-  const availableStores = STORES.filter((s) => availableStoresSet.has(s.id));
+  const availableStores = countryStores.filter((s) => availableStoresSet.has(s.id));
 
   const tabCounts = { beer: 0, cider_radler: 0, na: 0 };
   const storeCounts = {};
-  for (const s of STORES) storeCounts[s.id] = 0;
+  for (const s of countryStores) storeCounts[s.id] = 0;
 
   let nextWeekCount = 0;
   let nextWeekStart = null;
@@ -357,7 +386,6 @@ export function computeViewModel(allBeers, state) {
       .filter((pk) => pk[metricKey] != null && pk[metricKey] > 0);
     if (!resolvedPacks.length) continue;
 
-    // When filtering to next week's bonus, consider packs that actually have an upcoming deal
     const pool = previewNextWeek
       ? resolvedPacks.filter((pk) => pk.is_next_week_offer)
       : resolvedPacks;
@@ -432,6 +460,9 @@ export function computeViewModel(allBeers, state) {
   }
 
   return {
+    country,
+    countryStores,
+    symbol: meta.symbol,
     ax,
     canUsePpu,
     primaryTab,

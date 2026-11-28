@@ -14,7 +14,16 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="topbar-left">
-        <h1 class="brand">Beerculator</h1>
+        <h1 class="brand">
+          <svg class="brand-icon" viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" focusable="false">
+            <path d="M6.2 7.6h10.2l-.9 11.7a2.4 2.4 0 0 1-2.4 2.2H9.5a2.4 2.4 0 0 1-2.4-2.2L6.2 7.6Z" fill="#e5a024" />
+            <path d="M6.2 7.6h10.2l-.9 11.7a2.4 2.4 0 0 1-2.4 2.2H9.5a2.4 2.4 0 0 1-2.4-2.2L6.2 7.6Z" fill="none" stroke="#f7f2e8" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M16.1 10.2h1.6a2.3 2.3 0 0 1 2.3 2.3v2.3a2.3 2.3 0 0 1-2.3 2.3h-2" fill="none" stroke="#f7f2e8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M5.6 7.8a2.3 2.3 0 0 1 1.7-3.4 2.7 2.7 0 0 1 5.1-.5 2.4 2.4 0 0 1 4.2 1.1 2.1 2.1 0 0 1 .4 2.8Z" fill="#f7f2e8" />
+            <path d="M9.7 11.2v6.4M12.9 11.2v6.4" stroke="#b96d0f" stroke-width="1.25" stroke-linecap="round" opacity="0.55" />
+          </svg>
+          <span>Beerculator</span>
+        </h1>
         <nav class="type-nav" id="type-nav" role="group" aria-label="Drink categories"></nav>
         <div class="site-switch" role="navigation" aria-label="Switch between Beer and Wine">
           <span class="site-switch-active" aria-current="page">Beer</span>
@@ -97,36 +106,39 @@
       </div>
 
       <div class="window-strip">
-        <div class="window-left">
-          <div class="preset-group" id="preset-group" role="group" aria-label="Price range presets"></div>
-          <div class="range-inputs" aria-label="Custom price range in euros">
+        <div class="window-row-price">
+          <div class="seg-group preset-group" id="preset-group" role="group" aria-label="Price range presets"></div>
+          <div class="seg-group range-inputs" aria-label="Custom price range">
             <label class="euro-field">
-              <span>€</span>
-              <input type="number" id="min-price-input" step="0.5" aria-label="Minimum price" />
+              <span class="euro-prefix" id="min-currency-prefix">€</span>
+              <input type="number" id="min-price-input" step="0.5" placeholder="Min" aria-label="Minimum price" />
             </label>
-            <span class="range-sep">to</span>
+            <span class="range-sep" aria-hidden="true">–</span>
             <label class="euro-field">
-              <span>€</span>
-              <input type="number" id="max-price-input" step="0.5" aria-label="Maximum price" />
+              <span class="euro-prefix" id="max-currency-prefix">€</span>
+              <input type="number" id="max-price-input" step="0.5" placeholder="Max" aria-label="Maximum price" />
             </label>
           </div>
+        </div>
+
+        <div class="window-right">
           <div class="seg-group bonus-group" id="bonus-group" role="group" aria-label="Offers filter">
             <button type="button" class="seg-btn active" id="bonus-all" data-bonus="all" aria-pressed="true">All</button>
             <button type="button" class="seg-btn" id="bonus-this-week" data-bonus="this_week" aria-pressed="false">
               <span class="bonus-toggle-dot" aria-hidden="true"></span>
-              <span>Bonus (this week)</span>
+              <span id="bonus-this-week-label">Bonus (this week)</span>
             </button>
             <button type="button" class="seg-btn" id="bonus-next-week" data-bonus="next_week" aria-pressed="false">
               <span>Bonus (next week)</span>
             </button>
           </div>
+          <div class="window-count" id="window-count"></div>
         </div>
-        <div class="window-count" id="window-count"></div>
       </div>
     </section>
 
-    <aside class="aisle-banner" id="next-week-banner" hidden aria-live="polite">
-      <div class="aisle-banner-body" id="next-week-banner-text"></div>
+    <aside class="preview-banner" id="next-week-banner" hidden aria-live="polite">
+      <span id="next-week-banner-text"></span>
       <button type="button" class="btn-quiet" id="next-week-exit-btn">Back to this week</button>
     </aside>
 
@@ -140,6 +152,13 @@
 
     <!-- Zone 3: Aligned 6-column table (desktop) + compact cards (mobile) -->
     <main class="table-wrap">
+      <div class="mobile-list-head" id="mobile-list-head">
+        <span class="mobile-list-count" id="mobile-list-count"></span>
+        <div class="mobile-sort" role="group" aria-label="Sort beers">
+          <button type="button" class="sort-btn is-active" id="mobile-sort-rating" data-sort="rating">Untappd ↓</button>
+          <button type="button" class="sort-btn" id="mobile-sort-price" data-sort="price">Price / L</button>
+        </div>
+      </div>
       <table class="beer-table" id="beer-table" aria-label="Best-value beers in selected price range">
         <colgroup>
           <col class="c-beer" />

@@ -37,13 +37,18 @@ CREATE INDEX IF NOT EXISTS idx_sum_bid ON store_untappd_matches(bid);
 """
 
 STOPWORDS = {
-    "bier", "beer", "speciaalbier", "pils", "pilsener", "pilsner", "blond", "blonde",
-    "tripel", "dubbel", "wit", "witbier", "weizen", "ipa", "lager", "radler", "cider",
-    "alcoholvrij", "fles", "flesje", "blik", "blikje", "krat", "pack", "fust", "vat",
-    "beugel", "draaidop", "premium", "original", "extra", "classic", "klassiek",
-    "van", "het", "een", "the", "and", "met", "voor", "per", "uit", "de", "la", "le", "les",
-    "brouwerij", "brasserie", "brewery", "brewing", "co", "company", "bierbrouwerij", "koninklijke",
-    "cl", "ml", "liter", "lt", "0", "0.0",
+    "bier", "beer", "beers", "speciaalbier", "pils", "pilsener", "pilsner", "blond", "blonde",
+    "tripel", "triple", "dubbel", "wit", "witbier", "weizen", "weissbier", "ipa", "lager", "radler", "cider",
+    "ale", "bitter", "stout", "porter", "wheat", "white", "draught", "draft", "cerveza", "biere",
+    "alcoholvrij", "alcohol", "free", "non", "alcoholic", "zero", "low",
+    "fles", "flesje", "blik", "blikje", "krat", "pack", "fust", "vat",
+    "can", "cans", "bottle", "bottles", "btl", "case", "box", "pint", "pints", "mini", "keg", "multipack",
+    "beugel", "draaidop", "premium", "original", "extra", "classic", "klassiek", "smooth", "crisp", "refreshing",
+    "new", "england", "hazy", "session", "strong", "infused", "flavored", "flavoured", "trappist", "abbey",
+    "spanish", "italian", "german", "belgian", "czech", "mexican", "irish", "scottish", "british", "english", "munich", "mediterranean",
+    "van", "het", "een", "the", "and", "met", "voor", "per", "uit", "de", "la", "le", "les", "with", "of",
+    "brouwerij", "brasserie", "brewery", "brewing", "brew", "co", "company", "bierbrouwerij", "koninklijke",
+    "cl", "ml", "l", "ltr", "litre", "liter", "lt", "abv", "vol", "alc", "0", "0.0",
 }
 
 GENERIC_STYLE_WORDS = {
@@ -90,10 +95,12 @@ def build_store_queries(row: dict[str, Any]) -> list[tuple[str, bool]]:
     title = row["title"] or ""
     brand = row.get("brand") or ""
 
-    # Clean packaging noise from title
-    t_clean = re.sub(r"\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b", " ", title, flags=re.I)
-    t_clean = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:ml|cl|liter|l)\b", " ", t_clean, flags=re.I)
-    t_clean = re.sub(r"\b\d{1,2}[.,]\d\s*%\b", " ", t_clean)
+    # Clean packaging noise from title (NL + UK)
+    t_clean = re.sub(r"\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", title, flags=re.I)
+    t_clean = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", t_clean, flags=re.I)
+    t_clean = re.sub(r"\b\d{1,2}(?:[.,]\d)?\s*%\s*(?:abv|vol)?\b", " ", t_clean, flags=re.I)
+    t_clean = re.sub(r"\b\d+\s*[-]?\s*(?:pack|pk|cans?|bottles?|btls?|pints?)\b", " ", t_clean, flags=re.I)
+    t_clean = re.sub(r"\b(?:cans?|bottles?|btls?|multipack|abv|alc|vol)\b", " ", t_clean, flags=re.I)
     t_clean = re.sub(r"\s+", " ", t_clean).strip()
 
     queries: list[tuple[str, bool]] = []
@@ -143,6 +150,18 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
     if is_af != h_na:
         return -10.0, "na_mismatch"
 
+    # Hard lock: never cross cider/perry <-> beer (stops e.g. Thatchers Haze Cider -> Tree House Haze IPA)
+    src_is_cider = bool(re.search(r"\b(cider|cidre|perry|scrumpy)\b", f"{brand} {title}", re.I))
+    cand_is_cider = ("cider" in h_type) or ("perry" in h_type)
+    if src_is_cider != cand_is_cider:
+        return -10.0, "cider_mismatch"
+
+    # Hard lock: never match a 1-token generic title (like "Grande" or "Dragon") unless exact beer name
+    src_clean_for_len = re.sub(r"\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", title, flags=re.I)
+    src_clean_for_len = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", src_clean_for_len, flags=re.I)
+    if len(tokens(f"{brand} {src_clean_for_len}", drop_stops=True)) == 1 and norm_text(src_clean_for_len) != norm_text(h_name):
+        return -3.0, "single_generic_token_non_exact"
+
     # Hard lock on ABV when store explicitly provides it
     if store_abv is not None and not is_af and h_abv > 0:
         diff = abs(float(store_abv) - h_abv)
@@ -154,8 +173,11 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
     cand_name = norm_text(h_name)
     cand_brew = norm_text(h_brew)
 
-    # Strip promotional multi-pack patterns like "7 + 1" or "6+2" before tokenizing
+    # Strip promotional multi-pack & volume/packaging noise before tokenizing
     title_clean = re.sub(r"\b\d+\s*\+\s*\d+\b", " ", title)
+    title_clean = re.sub(r"\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", title_clean, flags=re.I)
+    title_clean = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:ml|cl|ltr|litre|liter|l)\b", " ", title_clean, flags=re.I)
+    title_clean = re.sub(r"\b\d{1,2}(?:[.,]\d)?\s*%\b", " ", title_clean)
     src_toks = tokens(f"{brand} {title_clean}", drop_stops=True)
     src_all = tokens(f"{brand} {title_clean}", drop_stops=False)
     cand_toks = tokens(f"{h_brew} {h_name}", drop_stops=True)
@@ -223,26 +245,36 @@ def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, st
         else:
             abv_bonus = -0.15
 
-    # Penalize unprompted special editions, variants, barrel-aged, dunkel, or vintage years
+    # Require brewery token overlap when a multi-word brewery/brand appears at start of title (prevents Siren -> Founders)
+    if brew_bonus == 0.0 and len(src_toks) >= 2:
+        # Check if the candidate brewery shares ZERO tokens with source text
+        if cand_brew_toks and not (cand_brew_toks & src_all):
+            brew_bonus -= 0.45
+
+    # Penalize unprompted special editions, variants, barrel-aged, coffee/milk/unfiltered, dunkel, or vintage years
     edition_pen = 0.0
     unprompted_variants = (
         "proeftuin", "vatgerijpt", "tarwewijn", "heritage", "mega blend", "horal",
         "gisttank", "barrel aged", "barrel selection", "bourbon", "whisky", "whiskey",
         "rum", "rhum", "gin", "oak aged", "dunkel", "kristall", "dark", "special edition",
         "grand cru", "cuvee", "reserve", "reserva", "limited", "radler", "kriek",
-        "cherry", "mango", "lemon", "grapefruit",
+        "cherry", "mango", "lemon", "grapefruit", "coffee", "cold brew", "nitro",
+        "milk", "chocolate", "vanilla", "coconut", "peanut", "marshmallow", "ruby", "unfiltered",
     )
     for kw in unprompted_variants:
         if kw in cand_full and kw not in src_full:
-            # Allow "whisky"/"whiskey" and "rum"/"rhum" spelling equivalence
             if kw in ("whisky", "whiskey") and ("whisky" in src_full or "whiskey" in src_full):
                 continue
             if kw in ("rum", "rhum") and ("rum" in src_full or "rhum" in src_full):
                 continue
             edition_pen -= 0.35
 
-    # Bidirectional barrel-aged guard: never match a barrel-aged/oak-aged SKU to the base beer
-    barrel_cues = ("barrel aged", "oak aged", "vatgerijpt", "bourbon", "whisky", "whiskey", "rum", "rhum", "cognac", "calvados", "sherry", "sauternes")
+    # Bidirectional barrel-aged / flavour / unfiltered guard: never match a special edition SKU to the plain base beer
+    barrel_cues = (
+        "barrel aged", "oak aged", "vatgerijpt", "bourbon", "whisky", "whiskey",
+        "rum", "rhum", "cognac", "calvados", "sherry", "sauternes", "unfiltered",
+        "cold brew", "coffee", "gluten free",
+    )
     for kw in barrel_cues:
         if kw in src_full and kw not in cand_full:
             if kw in ("whisky", "whiskey") and ("whisky" in cand_full or "whiskey" in cand_full):

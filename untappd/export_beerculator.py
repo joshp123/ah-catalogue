@@ -94,7 +94,11 @@ def clean_display_name(beer_name: str, brewery_name: str) -> str:
             short_br = short_br[len(prefix) :].strip()
     for suffix in ("Bierbrouwerij", "Brewing Company", "Brewing Co.", "Brewery"):
         short_br = short_br.replace(suffix, "").strip()
+    if " (" in short_br and short_br.endswith(")"):
+        short_br = short_br.split(" (", 1)[0].strip()
     bn_l = bn.lower()
+    if short_br and any(w in bn_l for w in short_br.lower().split() if len(w) >= 5 and w not in ("beers", "brewing", "brewery", "craft", "drinks", "company")):
+        return bn
     brand_cues = [
         "leffe", "grimbergen", "kasteel", "karmeliet", "rochefort", "la trappe",
         "chimay", "chouffe", "duvel", "delirium", "straffe hendrik", "affligem",

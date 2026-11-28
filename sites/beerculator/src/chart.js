@@ -288,7 +288,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     for (const t of vm.meta.ticks.filter((v) => v <= vm.maxDom * 0.97 && v >= vm.minDom * 1.02)) {
       const x = xOf(t);
       svg.appendChild(el("line", { x1: x, y1: axisY, x2: x, y2: axisY + 4, stroke: AXIS_LINE }));
-      const lbl = vm.ax === "ppu" ? `€${t.toFixed(2)}` : `€${t % 1 === 0 ? t : t.toFixed(1)}`;
+      const lbl = vm.ax === "ppu" ? `${vm.symbol}${t.toFixed(2)}` : `${vm.symbol}${t % 1 === 0 ? t : t.toFixed(1)}`;
       const textNode = el(
         "text",
         {
@@ -394,7 +394,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
         const dealWord = p.bp.store === "ah" ? "Bonus" : "Offer";
         const status = entry.inSelection
           ? p.bp.is_bonus && p.bp.price_was_eur
-            ? `${dealWord} in value band (was €${p.bp.price_was_eur.toFixed(2)})`
+            ? `${dealWord} in value band (was ${vm.symbol}${p.bp.price_was_eur.toFixed(2)})`
             : "In value band"
           : p.inBand
             ? "In value band (outside range)"
@@ -404,7 +404,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
           tooltip,
           p.b.display_name,
           `${vm.meta.fmt(p.x)}${vm.meta.suffix} · ${p.y.toFixed(2)}★ (${formatReviewsShort(p.b.ratings_count)})${abvTxt}`,
-          `${sm.shortLabel} · ${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}`
+          `${sm.shortLabel} · ${p.bp.pack_label} · ${vm.symbol}${p.bp.price_eur.toFixed(2)} · ${status}`
         );
         tooltip.hidden = false;
         const left = Math.min(W - 245, Math.max(8, cx + 12));

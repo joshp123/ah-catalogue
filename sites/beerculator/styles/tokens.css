@@ -47,6 +47,8 @@
   --bonus: #ff7900;
   --bonus-hover: #e56a00;
   --bonus-ink: #ffffff;
+  --bonus-tint: #fff4e5;
+  --bonus-tint-border: #f0c080;
 
   /* Typography */
   --font-display: "Young Serif", Georgia, serif;
@@ -72,7 +74,14 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --control-h: 34px;
   --max-width: 1180px;
+}
+
+@media (max-width: 700px) {
+  :root {
+    --control-h: 36px;
+  }
 }
 
 body[data-beer-tab="cider_radler"] {
