@@ -94,7 +94,7 @@ WINE_CATEGORIES: list[tuple[str | None, str, str, bool]] = [
     ("white", "Witte wijn", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Witte wijn|001011006008", True),
     ("rose", "Rosé", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Rosé|001011006007", False),
     ("sparkling", "Mousserende wijn", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Mousserende wijn|001011006005", False),
-    (None, "Dessertwijn", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Dessertwijn|001011006002", False),
+    ("dessert", "Dessertwijn", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Dessertwijn|001011006002", False),
     (None, "Grand Cru's", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Grand Cru's|001011006003", False),
     (None, "Alcoholvrije wijn", "Assortiment|001 > Dranken|001011 > Wijn|001011006 > Alcoholvrije wijn|001011006001", False),
 ]
@@ -271,7 +271,7 @@ def parse_hanos_volume(hit: dict[str, Any]) -> tuple[str | None, int | None, boo
                 price_unit = s.split("|", 1)[1].strip()
                 break
     title = (hit.get("name") or "").strip()
-    norm_title = re.sub(r"\bltr\b", "l", title, flags=re.IGNORECASE)
+    norm_title = re.sub(r"(?i)(?<=\d)\s*ltr\b|\bltr\b", "l", title)
     content_unit = (hit.get("contentUnit") or "").strip().lower()
     num_units_raw = str(hit.get("numberContentUnits") or "").strip().replace(",", ".")
 
@@ -286,6 +286,10 @@ def parse_hanos_volume(hit: dict[str, Any]) -> tuple[str | None, int | None, boo
             cnt = int(round(float(num_units_raw)))
         except ValueError:
             pass
+        # HANOS data-entry quirk: single 75cl bottles sometimes entered as contentUnit="fles", numberContentUnits=75
+        # (with priceUnit=None and aumPriceUnitLabels=["ST_STUKS_1.0|75 fles", "COL_COLLO_6.0|per COLLO à 6 fles"]).
+        if content_unit == "fles" and cnt == 75 and not any(k in lower_pu for k in ("doos", "tray", "folie", "pak")):
+            return "fles 75 centiliter", 750, False, True
         is_mp = cnt > 1 or any(k in lower_pu for k in ("doos", "tray", "folie", "pak"))
         # Try extracting per-bottle volume from title (e.g., "0,75ltr" or "75cl")
         title_ml, title_mp = parse_volume_ml(None, norm_title)
@@ -363,15 +367,19 @@ def extract_hanos_origin(hit: dict[str, Any]) -> str | None:
 
 
 def extract_hanos_brand(hit: dict[str, Any]) -> str | None:
-    mfr = (hit.get("manufacturer") or "").strip()
-    if mfr:
-        return mfr
+    # Prefer structured `features.wijnhuis` (actual producer/winery) over `manufacturer`,
+    # which on HANOS often contains the importer/négociant (e.g. Kressmann, HANOS) or typos.
     feats = hit.get("features") or {}
     wh = feats.get("wijnhuis") if isinstance(feats, dict) else None
     if isinstance(wh, list) and wh:
-        return str(wh[0]).strip() or None
-    if isinstance(wh, str) and wh.strip():
+        val = str(wh[0]).strip()
+        if val and val.lower() != "hanos":
+            return val
+    elif isinstance(wh, str) and wh.strip() and wh.strip().lower() != "hanos":
         return wh.strip()
+    mfr = (hit.get("manufacturer") or "").strip()
+    if mfr and mfr.lower() != "hanos":
+        return mfr
     return None
 
 
@@ -592,10 +600,16 @@ def fetch_hanos_wines(
             skipped_no_price += 1
             continue
 
-        if wtype_hint in ("red", "white", "rose", "sparkling", "fortified"):
+        if wtype_hint in ("red", "white", "rose", "sparkling", "fortified", "dessert"):
             wtype = wtype_hint
+            if wtype == "dessert" and re.search(r"\bdry\b", title, re.IGNORECASE):
+                wtype = "white"
         else:
-            wtype = infer_wine_type(category, subs, title)
+            # Grand Cru's and other untyped categories: avoid false "rose" match on "Montrose"
+            if re.search(r"\b(montrose|brunello|barolo|barbaresco|pauillac|margaux|pomerol|saint[- ]emilion)\b", title, re.IGNORECASE):
+                wtype = "red"
+            else:
+                wtype = infer_wine_type(category, subs, title)
 
         price_eur = pricing["price_eur"]
         price_per_75cl = (
