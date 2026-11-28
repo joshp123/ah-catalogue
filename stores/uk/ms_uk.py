@@ -124,8 +124,14 @@ def normalize_product(page, product, category):
 def main():
     parser = parser_for(STORE)
     parser.add_argument("--channel", help="Browser channel, e.g. chrome")
+    parser.add_argument("--executable-path", help="Path to Chromium/Chrome executable")
     args = parser.parse_args()
-    with sync_playwright() as playwright, playwright.chromium.launch(channel=args.channel) as browser:
+    launch_kwargs = {}
+    if args.executable_path:
+        launch_kwargs["executable_path"] = args.executable_path
+    elif args.channel:
+        launch_kwargs["channel"] = args.channel
+    with sync_playwright() as playwright, playwright.chromium.launch(**launch_kwargs) as browser:
         page = browser.new_page()
         select_store(page)
         categories = {}

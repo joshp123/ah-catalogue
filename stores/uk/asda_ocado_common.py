@@ -99,6 +99,9 @@ def main(store, scrape):
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / f"{store}.json")
     parser.add_argument("--capture", type=Path, help="Normalize a capture collected in a separate Chromium tab.")
     parser.add_argument("--channel", default="chromium", help="Playwright browser channel.")
+    parser.add_argument("--executable-path", help="Path to Chromium/Chrome executable.")
+    parser.add_argument("--headed", action="store_true", help="Launch headed browser (e.g. under xvfb-run).")
+    parser.add_argument("--cdp", help="Connect to an existing Chromium/Chrome browser via CDP URL.")
     args = parser.parse_args()
     if args.capture:
         capture = json.loads(args.capture.read_text())
@@ -106,11 +109,27 @@ def main(store, scrape):
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel=args.channel)
-            try:
-                capture = scrape(browser.new_page(viewport={"width": 1280, "height": 800}))
-            finally:
-                browser.close()
+            if args.cdp:
+                browser = playwright.chromium.connect_over_cdp(args.cdp)
+                context = browser.contexts[0]
+                page = context.new_page()
+                try:
+                    capture = scrape(page)
+                finally:
+                    page.close()
+            else:
+                launch_kwargs = {"headless": not args.headed}
+                if args.executable_path:
+                    launch_kwargs["executable_path"] = args.executable_path
+                elif args.channel:
+                    launch_kwargs["channel"] = args.channel
+                if args.headed:
+                    launch_kwargs["args"] = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+                browser = playwright.chromium.launch(**launch_kwargs)
+                try:
+                    capture = scrape(browser.new_page(viewport={"width": 1280, "height": 800}))
+                finally:
+                    browser.close()
     save(store, capture, args.output)
 
 

@@ -85,21 +85,25 @@ def normalize_product(page, product, category):
 
 
 def main():
-    args = parser_for(STORE).parse_args()
-    with sync_playwright() as playwright, playwright.webkit.launch() as browser:
-        page = browser.new_page()
-        counts = {}
-        unique = {}
-        for category, path in [
-            ("beer", "beer"), ("cider", "cider"),
-            ("beer", "beer/low_and_alcohol_free_beer"),
-        ]:
-            products = listing(page, f"{AISLE}/{path}")
-            counts[path] = len(products)
-            for sku, product in products.items():
-                unique.setdefault(sku, (product, category))
-        beers = [normalize_product(page, product, category)
-                 for sku, (product, category) in unique.items() if sku not in NON_DRINK_SKUS]
+    parser = parser_for(STORE)
+    parser.add_argument("--browser", choices=("webkit", "firefox"), default="webkit")
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        engine = playwright.firefox if args.browser == "firefox" else playwright.webkit
+        with engine.launch() as browser:
+            page = browser.new_page()
+            counts = {}
+            unique = {}
+            for category, path in [
+                ("beer", "beer"), ("cider", "cider"),
+                ("beer", "beer/low_and_alcohol_free_beer"),
+            ]:
+                products = listing(page, f"{AISLE}/{path}")
+                counts[path] = len(products)
+                for sku, product in products.items():
+                    unique.setdefault(sku, (product, category))
+            beers = [normalize_product(page, product, category)
+                     for sku, (product, category) in unique.items() if sku not in NON_DRINK_SKUS]
     write_snapshot(args.output, STORE, {
         "category_counts": counts,
         "inventory_scope": "Waitrose.com online grocery listings without a postcode or booked slot",

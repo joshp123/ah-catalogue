@@ -164,6 +164,7 @@ def run_match_and_export(
     min_ratings: int = 50,
     min_score: float = 0.72,
     force: bool = False,
+    preserve_from: Path | None = None,
 ) -> dict[str, Any]:
     items = load_uk_snapshots(in_dir)
     uconn = sqlite3.connect(untappd_db, timeout=60.0)
@@ -436,6 +437,38 @@ def run_match_and_export(
 
     beers.sort(key=lambda b: (b["packs"][0]["eur_per_litre"], -b["rating"]))
 
+    # Preserve verified packs for any store absent from this run (e.g. ocado_uk or transient outage)
+    if preserve_from and preserve_from.exists():
+        fresh_stores = set(store_beer_counts.keys())
+        prev_data = json.loads(preserve_from.read_text(encoding="utf-8"))
+        by_pub_bid = {int(b["bid"]): b for b in beers}
+        preserved_stores: set[str] = set()
+        for pb in prev_data.get("beers") or []:
+            carry_packs = [pk for pk in (pb.get("packs") or []) if pk.get("store") not in fresh_stores]
+            if not carry_packs:
+                continue
+            for pk in carry_packs:
+                preserved_stores.add(pk["store"])
+            pbid = int(pb["bid"])
+            if pbid in by_pub_bid:
+                cur = by_pub_bid[pbid]
+                cur["packs"].extend(carry_packs)
+                cur["packs"].sort(key=lambda p: (p["eur_per_litre"], p["price_eur"], p["store"]))
+                cur["stores"] = sorted({p["store"] for p in cur["packs"]})
+            else:
+                copy_b = dict(pb)
+                copy_b["packs"] = sorted(carry_packs, key=lambda p: (p["eur_per_litre"], p["price_eur"], p["store"]))
+                copy_b["stores"] = sorted({p["store"] for p in copy_b["packs"]})
+                by_pub_bid[pbid] = copy_b
+        if preserved_stores:
+            beers = sorted(by_pub_bid.values(), key=lambda b: (b["packs"][0]["eur_per_litre"], -b["rating"]))
+            tab_counts = Counter(b["tab"] for b in beers)
+            style_counts = Counter(f"{b['tab']}:{b['style_group']}" for b in beers)
+            store_beer_counts = Counter()
+            for b in beers:
+                for st in b["stores"]:
+                    store_beer_counts[st] += 1
+
     generated_at = utcnow()
     today_uk = london_today()
     summary = {
@@ -470,6 +503,7 @@ def main() -> None:
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--min-ratings", type=int, default=50)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--preserve-from", type=Path, help="Carry forward packs for stores absent from --in-dir")
     args = ap.parse_args()
     summary = run_match_and_export(
         args.in_dir,
@@ -477,6 +511,7 @@ def main() -> None:
         args.out_dir,
         min_ratings=args.min_ratings,
         force=args.force,
+        preserve_from=args.preserve_from,
     )
     print(json.dumps(summary, indent=2))
 
