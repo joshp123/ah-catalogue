@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1c12" />
   <title>Beerculator | Best-Value Dutch Beers on Untappd</title>
   <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/tokens.css" />
@@ -26,7 +27,7 @@
           id="aisle-search"
           class="search-input"
           aria-label="Check any beer in the aisle"
-          placeholder="Check any beer in the aisle..."
+          placeholder="Check any beer in the aisle…"
           autocomplete="off"
         />
         <div class="search-results" id="search-results" hidden></div>
@@ -36,28 +37,45 @@
 
   <div class="page">
 
-    <!-- Zone 1: Style filters + Multi-store toggles -->
+    <!-- Zone 1: Compact Style + Grouped Store pickers (mirrors Albert Wine) -->
     <div class="style-bar">
-      <span class="style-label">Style:</span>
-      <div class="style-chips" id="style-chips" role="group" aria-label="Beer style"></div>
-    </div>
+      <div class="filter-picker" id="style-picker">
+        <span class="style-label">Style:</span>
+        <button
+          type="button"
+          class="store-dropdown-btn"
+          id="style-dropdown-btn"
+          aria-expanded="false"
+          aria-haspopup="dialog"
+          aria-controls="style-dropdown-panel"
+        >
+          <span class="store-dropdown-label" id="style-dropdown-label">All beers</span>
+          <span class="store-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="store-dropdown-panel style-dropdown-panel" id="style-dropdown-panel" role="dialog" aria-label="Choose beer style" hidden></div>
+      </div>
 
-    <div class="store-bar" id="store-bar" hidden>
-      <span class="style-label">Stores:</span>
-      <div class="store-chips" id="store-chips" role="group" aria-label="Beer stores"></div>
+      <div class="store-picker" id="store-picker">
+        <span class="style-label">Stores:</span>
+        <button
+          type="button"
+          class="store-dropdown-btn"
+          id="store-dropdown-btn"
+          aria-expanded="false"
+          aria-haspopup="dialog"
+          aria-controls="store-dropdown-panel"
+        >
+          <span class="store-dropdown-label" id="store-dropdown-label">Supermarkets (6)</span>
+          <span class="store-dropdown-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="store-dropdown-panel" id="store-dropdown-panel" role="dialog" aria-label="Choose stores" hidden></div>
+      </div>
     </div>
 
     <!-- Zone 2: Primary object — Interactive Value Band Chart -->
     <section class="chart-surface" aria-label="Price per litre versus Untappd rating value band">
       <div class="chart-head">
-        <div class="chart-legend">
-          <span class="lg-item"><span class="lg-band"></span><span>Best-value band</span></span>
-          <span class="lg-item"><span class="lg-dot-solid"></span><span>In range (<span id="legend-selected-count">0</span>)</span></span>
-          <span class="lg-item"><span class="lg-dot-bonus"></span><span>Bonus / offer</span></span>
-          <span class="lg-item lg-item-secondary"><span class="lg-dot-hollow"></span><span>Other prices</span></span>
-          <span class="lg-item lg-item-secondary"><span class="lg-dot-below"></span><span>Below band</span></span>
-          <span class="lg-item" id="legend-pinned" hidden><span class="lg-dot-pinned"></span><span>Searched beer</span></span>
-        </div>
+        <div class="chart-legend" id="chart-legend"></div>
         <div class="chart-takeaway" id="chart-takeaway"></div>
       </div>
 
@@ -105,7 +123,7 @@
       <button type="button" class="btn-quiet" id="clear-pin-btn">Clear pin</button>
     </aside>
 
-    <!-- Zone 3: Aligned 6-column table (desktop) + 3-line card list (tablet/phone) -->
+    <!-- Zone 3: Aligned 6-column table (desktop) + compact cards (mobile) -->
     <main class="table-wrap">
       <table class="beer-table" id="beer-table" aria-label="Best-value beers in selected price range">
         <colgroup>
@@ -143,7 +161,8 @@
 
   </div>
 
-  <div class="style-popover" id="style-popover" role="tooltip" hidden></div>
+  <!-- Mobile sheet scrim (only shown when a picker sheet is open on <= 700px) -->
+  <div class="sheet-scrim" id="sheet-scrim" hidden></div>
 
   <div class="drawer-backdrop" id="drawer-backdrop" hidden>
     <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
@@ -161,7 +180,7 @@
       <div class="drawer-kv" id="drawer-kv"></div>
 
       <div class="drawer-packs-wrap">
-        <div class="packs-heading">All packs across stores</div>
+        <div class="packs-heading" id="drawer-packs-heading">All packs across stores</div>
         <table class="pack-table">
           <thead>
             <tr>

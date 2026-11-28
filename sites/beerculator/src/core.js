@@ -1,8 +1,9 @@
 /**
  * Pure domain core for Beerculator (multi-store).
- * Zero DOM dependencies: store registry, active-today Europe/Amsterdam bonus
- * resolution, Untappd style taxonomy, 0.15★ dominance-trimmed best-value band,
- * cross-store pack deduplication, sorting, and aisle lookup.
+ * Zero DOM dependencies: grouped store registry matching Albert Wine,
+ * active-today Europe/Amsterdam offer resolution, Untappd style taxonomy,
+ * 0.15★ dominance-trimmed best-value band, cross-store pack deduplication,
+ * store-level band stats, sorting, and aisle lookup.
  */
 
 export const BAND_EPS = 0.15;
@@ -13,23 +14,39 @@ export const BEER_TABS = [
   { id: "na", label: "0.0", color: "#225c6e", dotColor: "#58a6bd" },
 ];
 
+export const STORE_GROUPS = [
+  { id: "supermarket", label: "Supermarkets", defaultOn: true },
+  { id: "wholesale", label: "Wholesale", defaultOn: false },
+  { id: "specialist", label: "Specialists", defaultOn: false },
+];
+
 export const STORES = [
-  { id: "ah", label: "Albert Heijn", shortLabel: "AH", kind: "supermarket", color: "#00ade6" },
-  { id: "jumbo", label: "Jumbo", shortLabel: "Jumbo", kind: "supermarket", color: "#e5a000" },
-  { id: "dirk", label: "Dirk", shortLabel: "Dirk", kind: "supermarket", color: "#d62828" },
-  { id: "picnic", label: "Picnic", shortLabel: "Picnic", kind: "supermarket", color: "#2c8c5e" },
-  { id: "lidl", label: "Lidl", shortLabel: "Lidl", kind: "supermarket", color: "#0050aa" },
-  { id: "aldi", label: "Aldi", shortLabel: "Aldi", kind: "supermarket", color: "#00a0df" },
-  { id: "hanos", label: "HANOS", shortLabel: "HANOS", kind: "wholesale", color: "#8b3a62" },
-  { id: "drankdozijn", label: "Drankdozijn", shortLabel: "Drankdozijn", kind: "specialist", color: "#8c5a2b" },
-  { id: "beerrepublic", label: "BeerRepublic", shortLabel: "BeerRepublic", kind: "specialist", color: "#c94a1c" },
+  { id: "ah", group: "supermarket", label: "Albert Heijn", shortLabel: "AH", color: "#0088d6" },
+  { id: "jumbo", group: "supermarket", label: "Jumbo", shortLabel: "Jumbo", color: "#c98800" },
+  { id: "dirk", group: "supermarket", label: "Dirk", shortLabel: "Dirk", color: "#d1232a" },
+  { id: "picnic", group: "supermarket", label: "Picnic", shortLabel: "Picnic", color: "#15803d" },
+  { id: "lidl", group: "supermarket", label: "Lidl", shortLabel: "Lidl", color: "#1d4ed8" },
+  { id: "aldi", group: "supermarket", label: "Aldi", shortLabel: "Aldi", color: "#0284c7" },
+  { id: "hanos", group: "wholesale", label: "HANOS", shortLabel: "HANOS", color: "#334155" },
+  { id: "sligro", group: "wholesale", label: "Sligro", shortLabel: "Sligro", color: "#3f6212" },
+  { id: "drankdozijn", group: "specialist", label: "Drankdozijn", shortLabel: "Drankdozijn", color: "#8c5a2b" },
+  { id: "beerrepublic", group: "specialist", label: "BeerRepublic", shortLabel: "BeerRepublic", color: "#c94a1c" },
 ];
 
 export const ALL_STORE_IDS = STORES.map((s) => s.id);
+export const DEFAULT_STORE_IDS = STORES.filter((s) => s.group === "supermarket").map((s) => s.id);
 const STORE_MAP = new Map(STORES.map((s) => [s.id, s]));
 
 export function getStoreMeta(id) {
-  return STORE_MAP.get(id) || { id: id || "ah", label: id || "AH", shortLabel: id || "AH", kind: "supermarket", color: "#576d5f" };
+  return (
+    STORE_MAP.get(id) || {
+      id: id || "ah",
+      group: "supermarket",
+      label: id || "AH",
+      shortLabel: id || "AH",
+      color: "#576d5f",
+    }
+  );
 }
 
 export const STYLE_DEFS = {
@@ -118,41 +135,65 @@ export function getAmsterdamToday() {
 }
 
 /**
- * Re-evaluate a pack's active price in Europe/Amsterdam time so upcoming
- * bonuses activate automatically at midnight and never leak early.
+ * Validate external retailer/Untappd URLs before placing them in href/src.
+ */
+export function safeHttpUrl(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Re-evaluate a pack's active price in Europe/Amsterdam time.
+ * Each offer's own start/end dates are checked so future promotions never
+ * activate early and expired promotions revert cleanly to regular price.
  */
 export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
   const reg = pk.regular_price_eur ?? (pk.price_was_eur || pk.price_eur);
-  const start = pk.bonus_start_date || null;
-  const end = pk.bonus_end_date || null;
-  const isFuture = Boolean(start && start > todayNl);
-  const isExpired = Boolean(end && end < todayNl);
+  const curStart = pk.bonus_start_date || null;
+  const curEnd = pk.bonus_end_date || null;
+  const curNotStarted = Boolean(curStart && curStart > todayNl);
+  const curExpired = Boolean(curEnd && curEnd < todayNl);
 
   let eur = pk.price_eur;
   let was = pk.price_was_eur;
-  let isBonus = pk.is_bonus;
-  let upcoming = pk.upcoming_bonus;
+  let isBonus = Boolean(pk.is_bonus);
+  let upcoming = pk.upcoming_bonus || null;
 
-  if (!isFuture && !isExpired && upcoming && upcoming.price_eur && (upcoming.min_qty || 1) <= 1) {
-    eur = upcoming.price_eur;
-    was = reg > eur ? reg : null;
-    isBonus = Boolean(was);
-    upcoming = null;
-  } else if (isExpired && was) {
+  if ((curNotStarted || curExpired) && isBonus) {
     eur = reg;
     was = null;
     isBonus = false;
   }
 
+  if (upcoming && upcoming.price_eur && (upcoming.min_qty || 1) <= 1) {
+    const upStart = upcoming.start_date || null;
+    const upEnd = upcoming.end_date || null;
+    const upStarted = Boolean(upStart && upStart <= todayNl);
+    const upExpired = Boolean(upEnd && upEnd < todayNl);
+    if (upStarted && !upExpired) {
+      eur = upcoming.price_eur;
+      was = reg > eur ? reg : null;
+      isBonus = Boolean(was);
+      upcoming = null;
+    } else if (upExpired) {
+      upcoming = null;
+    }
+  }
+
   const vol = pk.volume_l || 0;
-  const units = vol > 0 && abv > 0.55 ? vol * abv : 0;
+  const units = vol > 0 && abv != null && abv > 0.55 ? vol * abv : 0;
   const ppl = vol > 0 ? +(eur / vol).toFixed(2) : null;
   const ppu = units > 0 ? +(eur / units).toFixed(3) : null;
 
   return {
     ...pk,
     store: pk.store || "ah",
-    url: pk.url || pk.ah_url || null,
+    url: safeHttpUrl(pk.url || pk.ah_url),
     price_eur: eur,
     price_was_eur: was,
     is_bonus: isBonus,
@@ -262,74 +303,97 @@ export function computeViewModel(allBeers, state) {
     return best;
   };
 
-  const maxDom = universeRaw.length
-    ? Math.max(ax === "ppu" ? 1.8 : 12.0, Math.min(meta.maxDomCap, Math.ceil(universeRaw[universeRaw.length - 1].x * 1.08 * 10) / 10))
-    : meta.maxDomCap;
+  const maxX = universeRaw.length ? Math.max(...universeRaw.map((p) => p.x)) : meta.maxDomCap;
+  const maxDom = Math.min(meta.maxDomCap, Math.max(meta.defaultMax * 1.15, Math.ceil(maxX * 1.08)));
+  const minDom = meta.minDom;
 
-  const stackSeen = new Map();
+  const isUnboundedMax = state.maxPrice >= maxDom - 0.1 || state.maxPrice >= 90;
+  const stackKeyCount = new Map();
   const points = universeRaw.map((pt) => {
     const top = frontierAt(pt.x);
     const gap = +(top - pt.y).toFixed(2);
-    const dominated = universeRaw.some((o) => o.b.bid !== pt.b.bid && o.y >= pt.y && o.x <= pt.x * DOMINANCE_RATIO);
-    const inBand = gap <= BAND_EPS + 1e-9 && !dominated;
-    const inPriceWindow = pt.x >= state.minPrice - 1e-9 && pt.x <= Math.min(state.maxPrice, maxDom) + 1e-9;
+    const dominatesCheaper = frontierAt(pt.x * DOMINANCE_RATIO) >= pt.y - 1e-9;
+    const inBand = gap <= BAND_EPS + 1e-9 && !dominatesCheaper;
+    const inPriceWindow = pt.x >= state.minPrice - 1e-9 && (isUnboundedMax || pt.x <= state.maxPrice + 1e-9);
     const matchesOffer = !state.offerOnly || pt.bp.is_bonus;
     const inSelection = inBand && inPriceWindow && matchesOffer;
-    const bk = `${Math.round(pt.x * (ax === "ppu" ? 25 : 4))}_${pt.y.toFixed(2)}`;
-    const stackIndex = stackSeen.get(bk) || 0;
-    stackSeen.set(bk, stackIndex + 1);
+    const sk = `${Math.round(pt.x * 10)}_${Math.round(pt.y * 20)}`;
+    const stackIndex = stackKeyCount.get(sk) || 0;
+    stackKeyCount.set(sk, stackIndex + 1);
     return { ...pt, top, gap, inBand, inPriceWindow, inSelection, stackIndex };
   });
 
-  const tableRows = points
-    .filter((p) => p.inSelection)
-    .sort((a, c) =>
-      state.sortBy === "price"
-        ? a.x - c.x || c.y - a.y || (c.b.ratings_count || 0) - (a.b.ratings_count || 0)
-        : c.y - a.y || a.x - c.x || (c.b.ratings_count || 0) - (a.b.ratings_count || 0)
-    );
+  const tableRows = points.filter((p) => p.inSelection);
+  if (state.sortBy === "price") {
+    tableRows.sort((a, c) => a.x - c.x || c.y - a.y);
+  } else {
+    tableRows.sort((a, c) => c.y - a.y || a.x - c.x || (c.b.ratings_count || 0) - (a.b.ratings_count || 0));
+  }
+
+  // Per-store counts and top pick inside the active selection (matches Albert Wine legend & takeaway)
+  const storeSelectionCounts = {};
+  const storeBestInWindow = new Map();
+  for (const p of tableRows) {
+    const sid = p.bp.store;
+    storeSelectionCounts[sid] = (storeSelectionCounts[sid] || 0) + 1;
+    const prev = storeBestInWindow.get(sid);
+    if (!prev || p.y > prev.y || (p.y === prev.y && p.x < prev.x)) {
+      storeBestInWindow.set(sid, p);
+    }
+  }
 
   return {
     ax,
     meta,
+    todayNl,
+    minDom,
+    maxDom,
     availableStores,
-    storeCounts,
     tabCounts,
+    storeCounts,
     styleDefs,
     styleCounts,
     points,
     frontier,
-    bandPoints: points.filter((p) => p.inBand),
     tableRows,
-    minDom: meta.minDom,
-    maxDom,
+    storeSelectionCounts,
+    storeBestInWindow,
   };
 }
 
-export function findBetterAlternative(pt, vm) {
-  if (!pt || !vm.bandPoints.length) return null;
-  const cheaperBetter = vm.bandPoints
-    .filter((o) => o.b.bid !== pt.b.bid && o.x <= pt.x + 0.01 && o.y > pt.y)
-    .sort((a, c) => c.y - a.y || a.x - c.x);
-  if (cheaperBetter.length) return cheaperBetter[0];
-  return (
-    vm.bandPoints
-      .filter((o) => o.b.bid !== pt.b.bid && o.x < pt.x && o.y >= pt.y)
-      .sort((a, c) => a.x - c.x || c.y - a.y)[0] || null
+export function findBetterAlternative(targetPt, vm) {
+  const candidates = vm.points.filter(
+    (p) => p.inBand && p.b.bid !== targetPt.b.bid && p.x <= targetPt.x * 1.05 && p.y > targetPt.y
   );
+  if (!candidates.length) return null;
+  candidates.sort((a, c) => c.y - a.y || a.x - c.x);
+  return candidates[0];
 }
 
-export function searchAllBeers(allBeers, query) {
-  const q = (query || "").trim().toLowerCase();
+export function searchAllBeers(allBeers, query, activeStores = null, todayNl = getAmsterdamToday()) {
+  const q = query.trim().toLowerCase();
   if (q.length < 2) return [];
   const terms = q.split(/\s+/).filter(Boolean);
   const scored = [];
   for (const b of allBeers) {
-    const hay = `${b.display_name} ${b.name} ${b.brewery} ${b.style}`.toLowerCase();
+    const hay = `${b.display_name} ${b.brewery} ${b.style}`.toLowerCase();
     if (!terms.every((t) => hay.includes(t))) continue;
-    const hit = b.display_name.toLowerCase().includes(q) ? 2 : 0;
-    scored.push({ b, score: hit, votes: b.ratings_count || 0 });
+    const inActive = activeStores
+      ? (b.packs || []).some((pk) => activeStores.has(pk.store || "ah"))
+      : true;
+    let score = (inActive ? 1000 : 0) + (b.ratings_count || 0) / 10000;
+    if (b.display_name.toLowerCase().startsWith(q)) score += 100;
+    // Resolve pack pricing using the exact same date logic as the chart
+    const resolvedPacks = (b.packs || [])
+      .map((pk) => resolvePackPricing(pk, b.abv, todayNl))
+      .filter((pk) => pk.eur_per_litre != null && pk.eur_per_litre > 0);
+    const activePacks = activeStores
+      ? resolvedPacks.filter((pk) => activeStores.has(pk.store))
+      : resolvedPacks;
+    const pool = activePacks.length ? activePacks : resolvedPacks;
+    pool.sort((a, c) => a.eur_per_litre - c.eur_per_litre || a.price_eur - c.price_eur);
+    scored.push({ b, score, bp: pool[0] || null, inActive });
   }
-  scored.sort((a, c) => c.score - a.score || c.votes - a.votes);
-  return scored.slice(0, 10).map((s) => s.b);
+  scored.sort((a, c) => c.score - a.score);
+  return scored.slice(0, 8);
 }

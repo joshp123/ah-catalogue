@@ -1,8 +1,8 @@
 /**
  * Interactive log-price SVG band chart for Beerculator.
- * Smooth in-place dragging & plot brushing with zero DOM teardown during drag,
- * diagonal-hatched 0.15★ value band, hop-green / slate-teal accent, AH Bonus orange dots,
- * and two-way hover/click sync with the beer table.
+ * Mirrors Albert Wine's multi-store coloured dots + orange Bonus ring,
+ * diagonal-hatched 0.15★ value band, smooth in-place drag with pointer capture,
+ * safe text-node tooltips, and two-way hover/click sync with the beer table.
  */
 
 import { BAND_EPS, formatReviewsShort, getStoreMeta, getTabMeta } from "./core.js";
@@ -24,6 +24,20 @@ function el(tag, attrs = {}, text = "") {
   }
   if (text) node.textContent = text;
   return node;
+}
+
+function setTooltipLines(tooltip, title, meta1, meta2) {
+  tooltip.textContent = "";
+  const d1 = document.createElement("div");
+  d1.className = "tt-title";
+  d1.textContent = title;
+  const d2 = document.createElement("div");
+  d2.className = "tt-meta";
+  d2.textContent = meta1;
+  const d3 = document.createElement("div");
+  d3.className = "tt-meta";
+  d3.textContent = meta2;
+  tooltip.append(d1, d2, d3);
 }
 
 export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSelectBid }) {
@@ -79,13 +93,17 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       tk.textNode.setAttribute("opacity", collide ? "0" : "1");
     }
 
+    const multiStore = state.stores && state.stores.size > 1;
+    const isUnboundedMax = state.maxPrice >= vm.maxDom - 0.1 || state.maxPrice >= 90;
+
     for (const entry of dotEntries) {
       const { circle, p } = entry;
-      const inWin = p.x >= minC - 1e-9 && p.x <= maxC + 1e-9;
+      const inWin = p.x >= minC - 1e-9 && (isUnboundedMax || p.x <= maxC + 1e-9);
       const okBns = !state.offerOnly || p.bp.is_bonus;
       const inSel = p.inBand && inWin && okBns;
       const isSel = state.selectedBid === p.b.bid || state.pinnedBid === p.b.bid;
       const isHov = state.hoveredBid === p.b.bid;
+      const storeColor = multiStore ? getStoreMeta(p.bp.store).color : accentColor;
 
       let r = isMobile ? 2.8 : 3.2;
       let fill = BELOW_COLOR;
@@ -94,17 +112,17 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       let opacity = 0.85;
 
       if (inSel) {
-        r = p.bp.is_bonus ? (isMobile ? 4.8 : 5.6) : isMobile ? 4.4 : 5.0;
-        fill = p.bp.is_bonus ? BONUS_COLOR : accentColor;
-        stroke = CARD_BG;
-        strokeW = 1.5;
+        r = p.bp.is_bonus ? (isMobile ? 4.8 : 5.5) : isMobile ? 4.4 : 5.0;
+        fill = !multiStore && p.bp.is_bonus ? BONUS_COLOR : storeColor;
+        stroke = multiStore && p.bp.is_bonus ? BONUS_COLOR : CARD_BG;
+        strokeW = multiStore && p.bp.is_bonus ? 2.0 : 1.5;
         opacity = 1;
       } else if (p.inBand) {
-        r = isMobile ? 3.7 : 4.2;
+        r = isMobile ? 3.6 : 4.1;
         fill = CARD_BG;
-        stroke = accentColor;
-        strokeW = 1.6;
-        opacity = 0.92;
+        stroke = storeColor;
+        strokeW = 1.5;
+        opacity = 0.9;
       }
 
       if (isHov || isSel) {
@@ -136,7 +154,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     const containerWidth = Math.max(300, Math.round(svg.parentElement.clientWidth || 960));
     const isMobile = containerWidth < 560;
     const W = containerWidth;
-    const H = isMobile ? 210 : 268;
+    const H = isMobile ? 216 : 268;
     const pad = isMobile
       ? { top: 18, right: 14, bottom: 36, left: 32 }
       : { top: 22, right: 20, bottom: 38, left: 40 };
@@ -160,7 +178,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
 
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.setAttribute("height", String(H));
-    svg.innerHTML = "";
+    svg.textContent = "";
 
     const defs = el("defs");
     const pat = el("pattern", {
@@ -321,11 +339,14 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     brushArea.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0) return;
       ev.preventDefault();
+      const pid = ev.pointerId;
+      try { brushArea.setPointerCapture(pid); } catch {}
       const rect = svg.getBoundingClientRect();
       const xStart = ((ev.clientX - rect.left) / rect.width) * W;
       const anchor = vOfX(xStart);
       let moved = false;
       const onMove = (mEv) => {
+        if (mEv.pointerId !== pid) return;
         const xCurr = ((mEv.clientX - rect.left) / rect.width) * W;
         if (!moved && Math.abs(xCurr - xStart) < 6) return;
         moved = true;
@@ -334,14 +355,18 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
         const nextMax = Math.min(vm.maxDom, Math.max(nextMin + vm.meta.minGap, Math.max(anchor, curr)));
         onWindowLive(nextMin, nextMax);
       };
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
+      const onUp = (uEv) => {
+        if (uEv && uEv.pointerId !== undefined && uEv.pointerId !== pid) return;
+        try { brushArea.releasePointerCapture(pid); } catch {}
+        brushArea.removeEventListener("pointermove", onMove);
+        brushArea.removeEventListener("pointerup", onUp);
+        brushArea.removeEventListener("pointercancel", onUp);
+        brushArea.removeEventListener("lostpointercapture", onUp);
       };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
+      brushArea.addEventListener("pointermove", onMove);
+      brushArea.addEventListener("pointerup", onUp);
+      brushArea.addEventListener("pointercancel", onUp);
+      brushArea.addEventListener("lostpointercapture", onUp);
     });
     svg.appendChild(brushArea);
 
@@ -357,21 +382,24 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       const circle = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 3.2, class: "chart-dot" });
       const entry = { circle, cx, cy, p, inSelection: false };
 
-      circle.addEventListener("pointerenter", () => {
+      circle.addEventListener("pointerenter", (ev) => {
+        if (ev.pointerType !== "mouse") return;
         const sm = getStoreMeta(p.bp.store);
         const dealWord = p.bp.store === "ah" ? "Bonus" : "Offer";
         const status = entry.inSelection
-          ? p.bp.is_bonus
+          ? p.bp.is_bonus && p.bp.price_was_eur
             ? `${dealWord} in value band (was €${p.bp.price_was_eur.toFixed(2)})`
             : "In value band"
           : p.inBand
             ? "In value band (outside range)"
             : `${p.gap.toFixed(2)}★ below best at this price (${p.top.toFixed(2)}★)`;
-        tooltip.innerHTML = `
-          <div class="tt-title">${p.b.display_name}</div>
-          <div class="tt-meta">${vm.meta.fmt(p.x)}${vm.meta.suffix} · ${p.y.toFixed(2)}★ (${formatReviewsShort(p.b.ratings_count)}) · ${p.b.abv.toFixed(1)}%</div>
-          <div class="tt-meta">${sm.shortLabel} · ${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}</div>
-        `;
+        const abvTxt = p.b.abv != null ? ` · ${p.b.abv.toFixed(1)}%` : "";
+        setTooltipLines(
+          tooltip,
+          p.b.display_name,
+          `${vm.meta.fmt(p.x)}${vm.meta.suffix} · ${p.y.toFixed(2)}★ (${formatReviewsShort(p.b.ratings_count)})${abvTxt}`,
+          `${sm.shortLabel} · ${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}`
+        );
         tooltip.hidden = false;
         const left = Math.min(W - 245, Math.max(8, cx + 12));
         const top = cy < 80 ? cy + 14 : Math.max(4, cy - 72);
@@ -379,12 +407,14 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
         tooltip.style.top = `${top}px`;
         onHoverBid(p.b.bid);
       });
-      circle.addEventListener("pointerleave", () => {
+      circle.addEventListener("pointerleave", (ev) => {
+        if (ev.pointerType !== "mouse") return;
         tooltip.hidden = true;
         onHoverBid(null);
       });
       circle.addEventListener("click", (e) => {
         e.stopPropagation();
+        tooltip.hidden = true;
         onSelectBid(p.b.bid);
       });
 
@@ -419,7 +449,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
 
     const makeHandle = (which) => {
       const g = el("g", { class: "axis-handle", "data-handle": which });
-      const hit = el("circle", { cx: pad.left, cy: axisY, r: 18, fill: "transparent" });
+      const hit = el("circle", { cx: pad.left, cy: axisY, r: isMobile ? 22 : 18, fill: "transparent" });
       const rect = el("rect", {
         x: pad.left - 5,
         y: axisY - 8,
@@ -445,31 +475,41 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       g.addEventListener("pointerdown", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        const pid = ev.pointerId;
+        try { g.setPointerCapture(pid); } catch {}
         const svgRect = svg.getBoundingClientRect();
         const onMove = (mEv) => {
+          if (mEv.pointerId !== pid) return;
           const xLocal = ((mEv.clientX - svgRect.left) / svgRect.width) * W;
-          const nextV = vOfX(xLocal);
+          const val = vOfX(xLocal);
           if (which === "min") {
-            const clamped = Math.max(vm.minDom, Math.min(nextV, ctx.currentState.maxPrice - vm.meta.minGap));
-            if (clamped !== ctx.currentState.minPrice) onWindowLive(clamped, ctx.currentState.maxPrice);
+            const nextMin = Math.max(vm.minDom, Math.min(state.maxPrice - vm.meta.minGap, val));
+            onWindowLive(nextMin, state.maxPrice);
           } else {
-            const clamped = Math.min(vm.maxDom, Math.max(nextV, ctx.currentState.minPrice + vm.meta.minGap));
-            if (clamped !== ctx.currentState.maxPrice) onWindowLive(ctx.currentState.minPrice, clamped);
+            const nextMax = Math.min(vm.maxDom, Math.max(state.minPrice + vm.meta.minGap, val));
+            onWindowLive(state.minPrice, nextMax);
           }
         };
-        const onUp = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onUp);
+        const onUp = (uEv) => {
+          if (uEv && uEv.pointerId !== undefined && uEv.pointerId !== pid) return;
+          try { g.releasePointerCapture(pid); } catch {}
+          g.removeEventListener("pointermove", onMove);
+          g.removeEventListener("pointerup", onUp);
+          g.removeEventListener("pointercancel", onUp);
+          g.removeEventListener("lostpointercapture", onUp);
         };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onUp);
+        g.addEventListener("pointermove", onMove);
+        g.addEventListener("pointerup", onUp);
+        g.addEventListener("pointercancel", onUp);
+        g.addEventListener("lostpointercapture", onUp);
       });
 
       svg.appendChild(g);
       return { g, hit, rect, label };
     };
+
+    const handleMin = makeHandle("min");
+    const handleMax = makeHandle("max");
 
     ctx = {
       vm,
@@ -478,25 +518,18 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       wxMaxEl,
       winRect,
       rangeBar,
-      handleMin: makeHandle("min"),
-      handleMax: makeHandle("max"),
+      handleMin,
+      handleMax,
       tickNodes,
       dotEntries,
       dotMap,
       pinRing,
       accentColor,
       isMobile,
-      currentState: state,
     };
 
     applyWindowAndDots(state);
   }
 
-  function updateVisuals(state) {
-    if (!ctx) return;
-    ctx.currentState = state;
-    applyWindowAndDots(state);
-  }
-
-  return { renderFull, updateVisuals };
+  return { renderFull, updateVisuals: applyWindowAndDots };
 }
