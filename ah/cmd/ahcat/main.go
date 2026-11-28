@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,7 +51,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-catalog|sync-images|sync-all|migrate-legacy|backfill|status|coherence> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-catalog|sync-images|sync-all|migrate-legacy|backfill|status|coherence|parse-ah-emails|export-site|serve> [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -169,6 +172,19 @@ func main() {
 			ProductsTSV:     *productsTSV,
 			TodayISO:        *todayISO,
 		})
+
+	case "serve":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		listen := fs.String("listen", "127.0.0.1:8790", "HTTP listen address")
+		siteDir := fs.String("site-dir", "", "Static site directory (e.g. sites/ah)")
+		publicJSON := fs.String("public-json", "", "Path to ah-public.json served at /data/ah-public.json")
+		personalJSON := fs.String("personal-json", "", "Optional path to personal-basket.json served at /local/personal-basket.json")
+		_ = fs.Parse(args)
+		if *siteDir == "" {
+			fmt.Fprintln(os.Stderr, "--site-dir is required")
+			os.Exit(2)
+		}
+		err = runServe(*listen, *siteDir, *publicJSON, *personalJSON)
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
@@ -700,4 +716,89 @@ func runExportSite(opts export.Options) error {
 	jb, _ := json.MarshalIndent(summary, "", "  ")
 	fmt.Println(string(jb))
 	return nil
+}
+
+func newSiteHandler(siteDir, publicJSON, personalJSON string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	if publicJSON != "" {
+		mux.HandleFunc("/data/ah-public.json", serveJSONFile(publicJSON, "public, max-age=0, must-revalidate"))
+	}
+	if personalJSON != "" {
+		mux.HandleFunc("/local/personal-basket.json", serveJSONFile(personalJSON, "private, no-store"))
+	} else {
+		mux.HandleFunc("/local/", func(w http.ResponseWriter, r *http.Request) {
+			http.NotFound(w, r)
+		})
+	}
+	fs := http.FileServer(http.Dir(siteDir))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fonts/") {
+			w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		fs.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+func serveJSONFile(path, cacheControl string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "failed to open data file", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			http.Error(w, "failed to stat data file", http.StatusInternalServerError)
+			return
+		}
+		etag := fmt.Sprintf(`"%x-%x"`, fi.Size(), fi.ModTime().UnixNano())
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", cacheControl)
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Vary", "Accept-Encoding")
+		if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			defer gz.Close()
+			_, _ = io.Copy(gz, f)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
+		_, _ = io.Copy(w, f)
+	}
+}
+
+func runServe(listen, siteDir, publicJSON, personalJSON string) error {
+	srv := &http.Server{
+		Addr:              listen,
+		Handler:           newSiteHandler(siteDir, publicJSON, personalJSON),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	fmt.Printf("[serve] listening on http://%s (site=%s public=%s personal=%s)\n", listen, siteDir, publicJSON, personalJSON)
+	return srv.ListenAndServe()
 }

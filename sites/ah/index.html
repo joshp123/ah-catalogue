@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AH prices | Albert Heijn Price History &amp; Unit Value</title>
+  <link rel="stylesheet" href="./styles/fonts.css" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a class="brand" href="./">
+          <span class="brand-mark">ah</span>
+          <span>AH prices</span>
+        </a>
+      </div>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <input
+            type="search"
+            id="global-search"
+            class="search-input"
+            aria-label="Search Albert Heijn products"
+            placeholder="Search products"
+            autocomplete="off"
+          />
+          <div class="search-results" id="search-results" hidden></div>
+        </div>
+
+        <div class="menu-wrap">
+          <button type="button" class="outer-btn" id="basket-menu-btn" aria-haspopup="menu" aria-expanded="false">My basket ▾</button>
+          <div class="menu-popover" id="basket-menu" role="menu" hidden>
+            <button type="button" class="menu-item" id="menu-switch-basket" role="menuitem">Example basket</button>
+            <button type="button" class="menu-item" id="menu-import-emails" role="menuitem">Import order emails</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="page">
+    <!-- Top Band: Grounded Period Comparison + Clickable Each-Year Picker -->
+    <section class="hero-card" aria-label="Basket price change over selected period">
+      <div class="hero-left">
+        <div class="hero-head">
+          <div class="hero-summary">
+            <span class="hero-period-label" id="hero-period-label">Last 12 months</span>
+            <span class="hero-total" id="hero-total">—</span>
+            <span class="hero-delta is-flat" id="hero-delta">—</span>
+          </div>
+          <div class="seg-group" id="period-switch" role="group" aria-label="Time period">
+            <button type="button" class="seg-btn active" data-period="12m">Last 12m</button>
+            <button type="button" class="seg-btn" data-period="4y">4 years</button>
+          </div>
+        </div>
+        <div class="curve-wrap">
+          <svg id="hero-curve" role="img" aria-label="Basket price change compared to Dutch food prices"></svg>
+          <div class="chart-tip" id="hero-tip" hidden></div>
+        </div>
+      </div>
+
+      <div class="hero-right">
+        <div class="yoy-head">
+          <span class="yoy-title">Each year</span>
+          <span class="yoy-hint" id="yoy-hint">Click a year</span>
+        </div>
+        <div class="yoy-grid" id="yoy-grid" role="group" aria-label="Select a calendar year"></div>
+      </div>
+    </section>
+
+    <!-- Main Workbench: Unified Product Table + Sticky Product Inspector -->
+    <main class="workbench">
+      <section class="table-card" aria-label="Products table">
+        <div class="toolbar">
+          <div class="toolbar-row toolbar-primary">
+            <div class="scope-tabs" id="scope-tabs" role="tablist" aria-label="Product list">
+              <button type="button" class="scope-btn active" data-scope="basket">My basket</button>
+              <button type="button" class="scope-btn" data-scope="all">All products</button>
+              <button type="button" class="scope-btn" data-scope="new">New</button>
+            </div>
+
+            <div class="seg-group" id="unit-switch" role="group" aria-label="Price display">
+              <button type="button" class="seg-btn active" data-unit="unit">Per kg / L</button>
+              <button type="button" class="seg-btn" data-unit="pack">Per pack</button>
+            </div>
+          </div>
+
+          <div class="toolbar-row toolbar-secondary">
+            <div class="filter-group" id="filter-chips" role="group" aria-label="Filter products">
+              <button type="button" class="chip-btn active" data-filter="all">All</button>
+              <button type="button" class="chip-btn is-bonus" data-filter="bonus">On Bonus</button>
+              <button type="button" class="chip-btn" data-filter="shrank" id="chip-shrank">Smaller pack</button>
+              <button type="button" class="chip-btn" id="new-aisle-toggle" hidden>My aisles</button>
+            </div>
+
+            <div class="toolbar-selects">
+              <select id="mobile-sort-select" class="aisle-select mobile-only" aria-label="Sort products">
+                <option value="spend:desc">Sort: Spend</option>
+                <option value="absdiff:desc">Sort: Biggest impact</option>
+                <option value="pct:desc">Sort: Price rises</option>
+                <option value="pct:asc">Sort: Price cuts</option>
+                <option value="qty:desc">Sort: Bought most</option>
+                <option value="price:asc">Sort: Cheapest unit</option>
+              </select>
+              <select id="aisle-select" class="aisle-select" aria-label="Filter by aisle">
+                <option value="">All aisles</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <table class="prod-table" id="prod-table">
+          <colgroup>
+            <col class="c-prod" />
+            <col class="c-qty" />
+            <col class="c-now" />
+            <col class="c-chg" />
+            <col class="c-imp" />
+            <col class="c-hist" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th><button type="button" class="sort-btn" data-sort="spend" id="th-prod-btn">Product</button></th>
+              <th class="num"><button type="button" class="sort-btn is-active" data-sort="spend" id="th-qty-btn">Bought ↓</button></th>
+              <th class="num"><button type="button" class="sort-btn" data-sort="price" id="th-price-btn">Price</button></th>
+              <th class="num"><button type="button" class="sort-btn" data-sort="pct" id="th-chg-btn">Since Nov '25</button></th>
+              <th class="num"><button type="button" class="sort-btn" data-sort="absdiff" id="th-imp-btn">Difference</button></th>
+              <th class="num" id="th-hist">Price trend</th>
+            </tr>
+          </thead>
+          <tbody id="prod-tbody"></tbody>
+        </table>
+
+        <div class="mobile-list" id="mobile-list"></div>
+
+        <div class="table-more" id="table-more" hidden>
+          <span id="table-showing"></span>
+          <button type="button" class="btn-quiet" id="show-more-btn">Show 40 more</button>
+        </div>
+      </section>
+
+      <div class="insp-scrim" id="insp-scrim" hidden></div>
+      <aside class="inspector" id="inspector" aria-label="Product price history and shelf comparison">
+        <div class="insp-head">
+          <img class="insp-thumb" id="insp-img" src="" alt="" />
+          <div class="insp-title-wrap">
+            <h2 class="insp-title" id="insp-title">Select a product</h2>
+            <div class="insp-meta" id="insp-meta"></div>
+            <div class="insp-buying" id="insp-buying"></div>
+          </div>
+          <button type="button" class="btn-quiet insp-close" id="insp-close">Close</button>
+        </div>
+
+        <div id="insp-callouts"></div>
+
+        <div class="insp-section">
+          <div class="insp-sec-head">
+            <span class="insp-sec-title" id="insp-chart-title">Price per kg</span>
+            <div class="insp-legend">
+              <span class="lg-swatch"><span class="lg-line"></span>Full price</span>
+              <span class="lg-swatch" id="insp-lg-arch" hidden><span class="lg-ring"></span>Archive</span>
+              <span class="lg-swatch" id="insp-lg-paid" hidden><span class="lg-dot"></span>Bought</span>
+              <span class="lg-swatch" id="insp-lg-bon" hidden><span class="lg-bon"></span>Bonus</span>
+            </div>
+          </div>
+          <div class="detail-chart-wrap">
+            <svg id="insp-chart" role="img" aria-label="Product price history"></svg>
+            <div class="chart-tip" id="insp-tip" hidden></div>
+          </div>
+        </div>
+
+        <div class="insp-section" id="insp-ladder-section">
+          <div class="insp-sec-head">
+            <span class="insp-sec-title" id="ladder-title">Same shelf, cheapest first</span>
+            <span class="yoy-hint" id="ladder-unit"></span>
+          </div>
+          <div class="ladder-list" id="ladder-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Client-side AH order email import modal -->
+  <div class="modal-backdrop" id="import-modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <div class="modal-head">
+        <h2 class="modal-title" id="import-title">Import Albert Heijn order emails</h2>
+        <button type="button" class="btn-quiet" id="close-import-btn">Close</button>
+      </div>
+      <p style="font-size:13.5px;color:var(--ink-secondary)">
+        Drop AH delivery slips or order confirmation emails (<code>.eml</code> or Gmail Takeout <code>.mbox</code>). Everything is read locally in your browser.
+      </p>
+      <label class="drop-zone" id="drop-zone">
+        <input type="file" id="eml-file-input" accept=".eml,.mbox,.txt" multiple hidden />
+        <strong>Drop .eml or .mbox files here</strong>
+        <div style="font-size:12px;color:var(--ink-muted);margin-top:4px">or click to choose files</div>
+      </label>
+      <div class="drop-status" id="drop-status"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

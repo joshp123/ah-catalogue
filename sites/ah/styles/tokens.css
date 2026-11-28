@@ -1,0 +1,70 @@
+/* Closed token contract for ah.jjpcodes.com (Dutch Albert Heijn Cobalt & Shelf Labels) */
+
+:root {
+  /* Full-bleed cobalt canvas & topbar */
+  --bg-page: #062b42;
+  --bg-header: #041d2e;
+
+  /* Crisp cool-tinted shelf-label card surfaces */
+  --bg-surface: #f7fafd;
+  --bg-subtle: #e9f1f7;
+  --bg-hover: #edf5fc;
+  --bg-selected: #dcf0fc;
+  --bg-photo: #ffffff;
+
+  /* Outer cobalt controls */
+  --outer-chip-bg: #0c3d5c;
+  --outer-chip-border: #1e5a7f;
+  --outer-chip-hover: #134a6d;
+  --outer-ink: #f4f9fc;
+  --outer-muted: #9dc2d8;
+  --header-input-bg: #082b42;
+  --header-input-border: #1e587b;
+
+  /* Card inks */
+  --ink: #0c1f2e;
+  --ink-secondary: #3b5568;
+  --ink-muted: #5e788b;
+
+  /* Rules */
+  --card-border: #021522;
+  --line: #dbe6ef;
+  --line-strong: #b9ccdb;
+
+  /* Semantic accents */
+  --ah-blue: #0077b6;
+  --ah-blue-bright: #009de0;
+  --ah-blue-soft: #e2f4fd;
+  --bonus: #ff7900;
+  --bonus-bg: #fff3e6;
+  --bonus-ink: #ffffff;
+  --bonus-text: #b84d00;
+  --up: #c42828;
+  --up-bg: #fdecec;
+  --down: #0e7a43;
+  --down-bg: #e7f6ee;
+  --cpi: #6e8596;
+
+  /* Typography */
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Karla", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --text-xs: 12px;
+  --text-sm: 13.5px;
+  --text-base: 14.5px;
+  --text-md: 15.5px;
+  --text-lg: 19px;
+  --text-title: 22px;
+
+  /* Radii & Spacing */
+  --radius-sm: 4px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --max-width: 1340px;
+}

@@ -10,4 +10,5 @@ ah/bin/
 node_modules/
 dist/
 sites/ah/local/
+sites/ah/data/ah-public.json
 *josh-basket*.json
