@@ -1,0 +1,495 @@
+/**
+ * Interactive log-price SVG band chart for Beerculator.
+ * Smooth in-place dragging & plot brushing with zero DOM teardown during drag,
+ * diagonal-hatched 0.15★ value band, hop-green / slate-teal accent, AH Bonus orange dots,
+ * and two-way hover/click sync with the beer table.
+ */
+
+import { BAND_EPS, formatReviewsShort, getTabMeta } from "./core.js";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const FONT_SANS = '"Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+const BONUS_COLOR = "#ff7900";
+const CARD_BG = "#f6efe2";
+const HANDLE_COLOR = "#102418";
+const BELOW_COLOR = "#b9c2bc";
+const GRID_COLOR = "#e4dbc9";
+const AXIS_LINE = "#c3b7a4";
+const AXIS_TXT = "#576d5f";
+
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+  }
+  if (text) node.textContent = text;
+  return node;
+}
+
+export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSelectBid }) {
+  let ctx = null;
+
+  function applyWindowAndDots(state) {
+    if (!ctx) return;
+    const {
+      vm,
+      xOf,
+      wxMinEl,
+      wxMaxEl,
+      winRect,
+      rangeBar,
+      handleMin,
+      handleMax,
+      tickNodes,
+      dotEntries,
+      dotMap,
+      pinRing,
+      accentColor,
+      isMobile,
+    } = ctx;
+
+    const minC = Math.max(vm.minDom, Math.min(vm.maxDom - vm.meta.minGap, state.minPrice));
+    const maxC = Math.max(minC + vm.meta.minGap, Math.min(vm.maxDom, state.maxPrice));
+    const wx1 = xOf(minC);
+    const wx2 = xOf(maxC);
+
+    winRect.setAttribute("x", wx1.toFixed(1));
+    winRect.setAttribute("width", Math.max(2, wx2 - wx1).toFixed(1));
+    wxMinEl.setAttribute("x1", wx1.toFixed(1));
+    wxMinEl.setAttribute("x2", wx1.toFixed(1));
+    wxMaxEl.setAttribute("x1", wx2.toFixed(1));
+    wxMaxEl.setAttribute("x2", wx2.toFixed(1));
+    rangeBar.setAttribute("x1", wx1.toFixed(1));
+    rangeBar.setAttribute("x2", wx2.toFixed(1));
+
+    handleMin.hit.setAttribute("cx", wx1.toFixed(1));
+    handleMin.rect.setAttribute("x", (wx1 - 5).toFixed(1));
+    const showMinL = minC > vm.minDom + 0.02;
+    handleMin.label.textContent = showMinL ? vm.meta.fmtHandle(minC) : "";
+    handleMin.label.setAttribute("x", wx1.toFixed(1));
+
+    handleMax.hit.setAttribute("cx", wx2.toFixed(1));
+    handleMax.rect.setAttribute("x", (wx2 - 5).toFixed(1));
+    const showMaxL = maxC < vm.maxDom - 0.05;
+    handleMax.label.textContent = showMaxL ? vm.meta.fmtHandle(maxC) : "";
+    handleMax.label.setAttribute("x", wx2.toFixed(1));
+
+    for (const tk of tickNodes) {
+      const collide = (showMinL && Math.abs(tk.x - wx1) < 34) || (showMaxL && Math.abs(tk.x - wx2) < 34);
+      tk.textNode.setAttribute("opacity", collide ? "0" : "1");
+    }
+
+    for (const entry of dotEntries) {
+      const { circle, p } = entry;
+      const inWin = p.x >= minC - 1e-9 && p.x <= maxC + 1e-9;
+      const okBns = !state.offerOnly || p.bp.is_bonus;
+      const inSel = p.inBand && inWin && okBns;
+      const isSel = state.selectedBid === p.b.bid || state.pinnedBid === p.b.bid;
+      const isHov = state.hoveredBid === p.b.bid;
+
+      let r = isMobile ? 2.8 : 3.2;
+      let fill = BELOW_COLOR;
+      let stroke = CARD_BG;
+      let strokeW = 0.7;
+      let opacity = 0.85;
+
+      if (inSel) {
+        r = p.bp.is_bonus ? (isMobile ? 4.8 : 5.6) : isMobile ? 4.4 : 5.0;
+        fill = p.bp.is_bonus ? BONUS_COLOR : accentColor;
+        stroke = CARD_BG;
+        strokeW = 1.5;
+        opacity = 1;
+      } else if (p.inBand) {
+        r = isMobile ? 3.7 : 4.2;
+        fill = CARD_BG;
+        stroke = accentColor;
+        strokeW = 1.6;
+        opacity = 0.92;
+      }
+
+      if (isHov || isSel) {
+        r += 2.1;
+        stroke = HANDLE_COLOR;
+        strokeW = 2;
+        opacity = 1;
+      }
+
+      circle.setAttribute("r", String(r));
+      circle.setAttribute("fill", fill);
+      circle.setAttribute("stroke", stroke);
+      circle.setAttribute("stroke-width", String(strokeW));
+      circle.setAttribute("opacity", String(opacity));
+      entry.inSelection = inSel;
+    }
+
+    const target = state.pinnedBid ? dotMap.get(state.pinnedBid) : null;
+    if (target) {
+      pinRing.setAttribute("cx", target.cx.toFixed(1));
+      pinRing.setAttribute("cy", target.cy.toFixed(1));
+      pinRing.setAttribute("opacity", "1");
+    } else {
+      pinRing.setAttribute("opacity", "0");
+    }
+  }
+
+  function renderFull(vm, state) {
+    const containerWidth = Math.max(300, Math.round(svg.parentElement.clientWidth || 960));
+    const isMobile = containerWidth < 560;
+    const W = containerWidth;
+    const H = isMobile ? 210 : 268;
+    const pad = isMobile
+      ? { top: 18, right: 14, bottom: 36, left: 32 }
+      : { top: 22, right: 20, bottom: 38, left: 40 };
+
+    const minR = state.tab === "na" ? 2.2 : 2.65;
+    const maxR = 4.15;
+    const accentColor = getTabMeta(state.tab).color;
+
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const logMin = Math.log(vm.minDom);
+    const logMax = Math.log(vm.maxDom);
+    const xOf = (v) => pad.left + ((Math.log(Math.max(vm.minDom, Math.min(vm.maxDom, v))) - logMin) / (logMax - logMin)) * plotW;
+    const vOfX = (x) => {
+      const t = Math.max(0, Math.min(1, (x - pad.left) / plotW));
+      return vm.meta.snap(Math.exp(logMin + t * (logMax - logMin)));
+    };
+    const yOf = (r) => pad.top + ((maxR - Math.max(minR, Math.min(maxR, r))) / (maxR - minR)) * plotH;
+
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("height", String(H));
+    svg.innerHTML = "";
+
+    const defs = el("defs");
+    const pat = el("pattern", {
+      id: "bandHatch",
+      width: 8,
+      height: 8,
+      patternUnits: "userSpaceOnUse",
+      patternTransform: "rotate(45)",
+    });
+    pat.appendChild(
+      el("line", {
+        x1: 0,
+        y1: 0,
+        x2: 0,
+        y2: 8,
+        stroke: accentColor,
+        "stroke-width": 1.6,
+        "stroke-opacity": 0.28,
+      })
+    );
+    defs.appendChild(pat);
+    svg.appendChild(defs);
+
+    const winRect = el("rect", {
+      x: pad.left,
+      y: pad.top,
+      width: plotW,
+      height: plotH,
+      fill: "rgba(19, 42, 28, 0.065)",
+      "pointer-events": "none",
+    });
+    const wxMinEl = el("line", {
+      x1: pad.left,
+      y1: pad.top,
+      x2: pad.left,
+      y2: H - pad.bottom,
+      stroke: HANDLE_COLOR,
+      opacity: "0.35",
+      "stroke-width": 1,
+      "stroke-dasharray": "3,3",
+      "pointer-events": "none",
+    });
+    const wxMaxEl = el("line", {
+      x1: W - pad.right,
+      y1: pad.top,
+      x2: W - pad.right,
+      y2: H - pad.bottom,
+      stroke: HANDLE_COLOR,
+      opacity: "0.35",
+      "stroke-width": 1,
+      "stroke-dasharray": "3,3",
+      "pointer-events": "none",
+    });
+    svg.append(winRect, wxMinEl, wxMaxEl);
+
+    const yTicks = state.tab === "na" ? [2.4, 2.8, 3.2, 3.6, 4.0] : [2.8, 3.1, 3.4, 3.7, 4.0];
+    for (const r of yTicks) {
+      const y = yOf(r);
+      svg.appendChild(el("line", { x1: pad.left, y1: y, x2: W - pad.right, y2: y, stroke: GRID_COLOR, "pointer-events": "none" }));
+      svg.appendChild(
+        el(
+          "text",
+          {
+            x: pad.left - 7,
+            y: y + 3.5,
+            fill: AXIS_TXT,
+            "font-family": FONT_SANS,
+            "font-size": isMobile ? 10 : 11,
+            "text-anchor": "end",
+            "pointer-events": "none",
+          },
+          r.toFixed(1)
+        )
+      );
+    }
+
+    svg.appendChild(
+      el(
+        "text",
+        {
+          x: pad.left,
+          y: pad.top - 8,
+          fill: AXIS_TXT,
+          "font-family": FONT_SANS,
+          "font-size": isMobile ? 10 : 11,
+          "font-weight": 600,
+          "pointer-events": "none",
+        },
+        "Untappd ★"
+      )
+    );
+
+    const axisY = H - pad.bottom;
+    svg.appendChild(el("line", { x1: pad.left, y1: axisY, x2: W - pad.right, y2: axisY, stroke: AXIS_LINE, "stroke-width": 1.2 }));
+
+    const tickNodes = [];
+    for (const t of vm.meta.ticks.filter((v) => v <= vm.maxDom * 0.97 && v >= vm.minDom * 1.02)) {
+      const x = xOf(t);
+      svg.appendChild(el("line", { x1: x, y1: axisY, x2: x, y2: axisY + 4, stroke: AXIS_LINE }));
+      const lbl = vm.ax === "ppu" ? `€${t.toFixed(2)}` : `€${t % 1 === 0 ? t : t.toFixed(1)}`;
+      const textNode = el(
+        "text",
+        {
+          x,
+          y: axisY + 18,
+          fill: AXIS_TXT,
+          "font-family": FONT_SANS,
+          "font-size": isMobile ? 10 : 11,
+          "text-anchor": "middle",
+          "pointer-events": "none",
+        },
+        lbl
+      );
+      svg.appendChild(textNode);
+      tickNodes.push({ x, textNode });
+    }
+
+    if (vm.frontier.length) {
+      const ptsTop = [];
+      const ptsBot = [];
+      vm.frontier.forEach((f, i) => {
+        const x = xOf(f.x);
+        if (i > 0) {
+          const prevR = vm.frontier[i - 1].y;
+          ptsTop.push([x, yOf(prevR)]);
+          ptsBot.push([x, yOf(Math.max(minR, prevR - BAND_EPS))]);
+        }
+        ptsTop.push([x, yOf(f.y)]);
+        ptsBot.push([x, yOf(Math.max(minR, f.y - BAND_EPS))]);
+      });
+      const lastR = vm.frontier[vm.frontier.length - 1].y;
+      ptsTop.push([W - pad.right, yOf(lastR)]);
+      ptsBot.push([W - pad.right, yOf(Math.max(minR, lastR - BAND_EPS))]);
+
+      const poly =
+        "M " +
+        ptsTop.map((pt) => `${pt[0].toFixed(1)} ${pt[1].toFixed(1)}`).join(" L ") +
+        " L " +
+        [...ptsBot].reverse().map((pt) => `${pt[0].toFixed(1)} ${pt[1].toFixed(1)}`).join(" L ") +
+        " Z";
+      svg.appendChild(el("path", { d: poly, fill: "url(#bandHatch)", "pointer-events": "none" }));
+      svg.appendChild(
+        el("path", {
+          d: "M " + ptsTop.map((pt) => `${pt[0].toFixed(1)} ${pt[1].toFixed(1)}`).join(" L "),
+          fill: "none",
+          stroke: accentColor,
+          "stroke-width": 2.2,
+          "pointer-events": "none",
+        })
+      );
+    }
+
+    const brushArea = el("rect", { x: pad.left, y: pad.top, width: plotW, height: plotH, fill: "transparent", class: "plot-brush" });
+    brushArea.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const xStart = ((ev.clientX - rect.left) / rect.width) * W;
+      const anchor = vOfX(xStart);
+      let moved = false;
+      const onMove = (mEv) => {
+        const xCurr = ((mEv.clientX - rect.left) / rect.width) * W;
+        if (!moved && Math.abs(xCurr - xStart) < 6) return;
+        moved = true;
+        const curr = vOfX(xCurr);
+        const nextMin = Math.max(vm.minDom, Math.min(anchor, curr));
+        const nextMax = Math.min(vm.maxDom, Math.max(nextMin + vm.meta.minGap, Math.max(anchor, curr)));
+        onWindowLive(nextMin, nextMax);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+    svg.appendChild(brushArea);
+
+    const dotEntries = [];
+    const dotMap = new Map();
+    const ordered = [...vm.points.filter((p) => !p.inBand), ...vm.points.filter((p) => p.inBand)];
+
+    for (const p of ordered) {
+      const step = isMobile ? 2.8 : 3.6;
+      const offset = p.stackIndex === 0 ? 0 : (p.stackIndex % 2 === 1 ? -1 : 1) * Math.ceil(p.stackIndex / 2) * step;
+      const cx = Math.max(pad.left + 4, Math.min(W - pad.right - 4, xOf(p.x) + offset));
+      const cy = Math.max(pad.top + 4, Math.min(H - pad.bottom - 4, yOf(p.y)));
+      const circle = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 3.2, class: "chart-dot" });
+      const entry = { circle, cx, cy, p, inSelection: false };
+
+      circle.addEventListener("pointerenter", () => {
+        const status = entry.inSelection
+          ? p.bp.is_bonus
+            ? `Bonus deal in value band (was €${p.bp.price_was_eur.toFixed(2)})`
+            : "In value band"
+          : p.inBand
+            ? "In value band (outside range)"
+            : `${p.gap.toFixed(2)}★ below best at this price (${p.top.toFixed(2)}★)`;
+        tooltip.innerHTML = `
+          <div class="tt-title">${p.b.display_name}</div>
+          <div class="tt-meta">${vm.meta.fmt(p.x)}${vm.meta.suffix} · ${p.y.toFixed(2)}★ (${formatReviewsShort(p.b.ratings_count)}) · ${p.b.abv.toFixed(1)}%</div>
+          <div class="tt-meta">${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}</div>
+        `;
+        tooltip.hidden = false;
+        const left = Math.min(W - 245, Math.max(8, cx + 12));
+        const top = cy < 80 ? cy + 14 : Math.max(4, cy - 72);
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${top}px`;
+        onHoverBid(p.b.bid);
+      });
+      circle.addEventListener("pointerleave", () => {
+        tooltip.hidden = true;
+        onHoverBid(null);
+      });
+      circle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onSelectBid(p.b.bid);
+      });
+
+      svg.appendChild(circle);
+      dotEntries.push(entry);
+      dotMap.set(p.b.bid, entry);
+    }
+
+    const pinRing = el("circle", {
+      cx: 0,
+      cy: 0,
+      r: 10.5,
+      fill: "none",
+      stroke: HANDLE_COLOR,
+      "stroke-width": 1.6,
+      "stroke-dasharray": "3,2",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    svg.appendChild(pinRing);
+
+    const rangeBar = el("line", {
+      x1: pad.left,
+      y1: axisY,
+      x2: W - pad.right,
+      y2: axisY,
+      stroke: HANDLE_COLOR,
+      "stroke-width": 3,
+      "stroke-linecap": "round",
+    });
+    svg.appendChild(rangeBar);
+
+    const makeHandle = (which) => {
+      const g = el("g", { class: "axis-handle", "data-handle": which });
+      const hit = el("circle", { cx: pad.left, cy: axisY, r: 18, fill: "transparent" });
+      const rect = el("rect", {
+        x: pad.left - 5,
+        y: axisY - 8,
+        width: 10,
+        height: 16,
+        rx: 3,
+        fill: HANDLE_COLOR,
+        stroke: CARD_BG,
+        "stroke-width": 1.5,
+      });
+      const label = el("text", {
+        x: pad.left,
+        y: axisY + 20,
+        fill: HANDLE_COLOR,
+        "font-family": FONT_SANS,
+        "font-size": 11,
+        "font-weight": 700,
+        "text-anchor": "middle",
+        "pointer-events": "none",
+      });
+      g.append(hit, rect, label);
+
+      g.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const svgRect = svg.getBoundingClientRect();
+        const onMove = (mEv) => {
+          const xLocal = ((mEv.clientX - svgRect.left) / svgRect.width) * W;
+          const nextV = vOfX(xLocal);
+          if (which === "min") {
+            const clamped = Math.max(vm.minDom, Math.min(nextV, ctx.currentState.maxPrice - vm.meta.minGap));
+            if (clamped !== ctx.currentState.minPrice) onWindowLive(clamped, ctx.currentState.maxPrice);
+          } else {
+            const clamped = Math.min(vm.maxDom, Math.max(nextV, ctx.currentState.minPrice + vm.meta.minGap));
+            if (clamped !== ctx.currentState.maxPrice) onWindowLive(ctx.currentState.minPrice, clamped);
+          }
+        };
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      });
+
+      svg.appendChild(g);
+      return { g, hit, rect, label };
+    };
+
+    ctx = {
+      vm,
+      xOf,
+      wxMinEl,
+      wxMaxEl,
+      winRect,
+      rangeBar,
+      handleMin: makeHandle("min"),
+      handleMax: makeHandle("max"),
+      tickNodes,
+      dotEntries,
+      dotMap,
+      pinRing,
+      accentColor,
+      isMobile,
+      currentState: state,
+    };
+
+    applyWindowAndDots(state);
+  }
+
+  function updateVisuals(state) {
+    if (!ctx) return;
+    ctx.currentState = state;
+    applyWindowAndDots(state);
+  }
+
+  return { renderFull, updateVisuals };
+}

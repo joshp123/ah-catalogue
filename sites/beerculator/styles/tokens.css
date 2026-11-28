@@ -1,0 +1,81 @@
+/* Single closed token contract for Beerculator (Hop Green Canvas & Beer Labels). */
+
+:root {
+  /* Surfaces */
+  --bg-page: #132a1c;
+  --bg-header: #0b1c12;
+  --bg-surface: #f6efe2;
+  --bg-subtle: #ebe2d2;
+  --bg-hover: #efe6d6;
+  --bg-selected: #e5dcc9;
+
+  /* Outer green controls */
+  --outer-chip-bg: #1c3b28;
+  --outer-chip-border: #2e593e;
+  --outer-chip-hover: #244a33;
+  --outer-ink: #fbf5ea;
+  --outer-muted: #b5ceb9;
+  --header-input-bg: #132a1c;
+  --header-input-border: #2e593e;
+
+  /* Card inks */
+  --ink: #122117;
+  --ink-secondary: #3f5747;
+  --ink-muted: #62786a;
+
+  /* Rules */
+  --card-border: #0a1810;
+  --line: #e4dbc9;
+  --line-strong: #c3b7a4;
+
+  /* Semantic beer accent (Hop green for Beer; overridden on 0.0) */
+  --accent: #1b5e38;
+  --accent-hover: #134629;
+  --tab-accent: #3ea86b;
+
+  /* Fixed tab dot colours */
+  --dot-beer: #3ea86b;
+  --dot-na: #58a6bd;
+
+  /* Neutral window / chart chrome */
+  --handle: #102418;
+  --dot-below: #b9c2bc;
+  --grid: #e4dbc9;
+
+  /* Albert Heijn Bonus orange (strictly Bonus deals & active outer chip) */
+  --bonus: #ff7900;
+  --bonus-hover: #e56a00;
+  --bonus-ink: #ffffff;
+
+  /* Typography */
+  --font-display: "Young Serif", Georgia, serif;
+  --font-sans: "Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+
+  --text-xs: 12px;
+  --text-sm: 13.5px;
+  --text-base: 14.5px;
+  --text-md: 15.5px;
+  --text-lg: 19px;
+  --text-title: 27px;
+
+  /* Radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --max-width: 1180px;
+}
+
+body[data-beer-tab="na"] {
+  --accent: #225c6e;
+  --accent-hover: #184452;
+  --tab-accent: #58a6bd;
+}
