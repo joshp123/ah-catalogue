@@ -107,6 +107,22 @@ input {
   font-weight: 400;
 }
 
+.sibling-link {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--outer-muted);
+  text-decoration: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--outer-chip-border);
+  white-space: nowrap;
+}
+
+.sibling-link:hover {
+  color: #ffffff;
+  border-color: var(--outer-muted);
+}
+
 /* Aisle lookup search */
 .search-wrap {
   position: relative;
