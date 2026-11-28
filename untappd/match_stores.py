@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Match multi-store beer SKUs (beer_stores.sqlite) to canonical Untappd beer IDs.
+
+Queries Untappd's public Algolia index in batches, applies strict alcohol-free,
+ABV, brand, and token-overlap scoring, and caches decisions in `untappd.sqlite`
+(`store_untappd_matches` + `untappd_beers`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from untappd_sync import DEFAULT_UNTAPPD_DB, SCHEMA as BASE_SCHEMA, algolia_batch, clean_query, utcnow
+
+DEFAULT_BEER_STORES_DB = Path.home() / "grocery-catalogue" / "beer_stores.sqlite"
+
+STORE_MATCH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS store_untappd_matches (
+    store TEXT NOT NULL,
+    sku TEXT NOT NULL,
+    bid INTEGER REFERENCES untappd_beers(bid),
+    match_status TEXT NOT NULL, -- matched | unmatched | ambiguous
+    confidence REAL,
+    method TEXT NOT NULL,
+    reason TEXT,
+    matched_at TEXT NOT NULL,
+    PRIMARY KEY (store, sku)
+);
+CREATE INDEX IF NOT EXISTS idx_sum_bid ON store_untappd_matches(bid);
+"""
+
+STOPWORDS = {
+    "bier", "beer", "speciaalbier", "pils", "pilsener", "pilsner", "blond", "blonde",
+    "tripel", "dubbel", "wit", "witbier", "weizen", "ipa", "lager", "radler", "cider",
+    "alcoholvrij", "fles", "flesje", "blik", "blikje", "krat", "pack", "fust", "vat",
+    "beugel", "draaidop", "premium", "original", "extra", "classic", "klassiek",
+    "van", "het", "een", "the", "and", "met", "voor", "per", "uit", "de", "la", "le", "les",
+    "brouwerij", "brasserie", "brewery", "brewing", "co", "company", "bierbrouwerij", "koninklijke",
+    "cl", "ml", "liter", "lt", "0", "0.0",
+}
+
+GENERIC_STYLE_WORDS = {
+    "pils", "pilsener", "pilsner", "lager", "blond", "blonde", "tripel", "dubbel",
+    "quadrupel", "ipa", "neipa", "dipa", "stout", "porter", "bock", "herfstbok",
+    "lentebok", "wit", "witbier", "weizen", "hefeweizen", "radler", "cider", "kriek",
+    "amber", "saison", "sour", "gose", "barleywine", "ale", "pale", "wheat", "strong",
+    "dark", "gold", "golden", "red", "white", "black", "brown", "fruit", "zero", "free",
+}
+
+
+def norm_text(s: str | None) -> str:
+    if not s:
+        return ""
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"[^a-z0-9.]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def tokens(s: str | None, drop_stops: bool = True) -> set[str]:
+    t = norm_text(s).split()
+    out = set()
+    for w in t:
+        if len(w) <= 1:
+            continue
+        if re.fullmatch(r"\d+(?:\.\d+)?", w) and w not in ("8.6", "666", "10", "8", "6", "12", "150", "45"):
+            continue
+        if drop_stops and w in STOPWORDS:
+            continue
+        out.add(w)
+    return out
+
+
+def build_store_queries(row: dict[str, Any]) -> list[tuple[str, bool]]:
+    store = row["store"]
+    title = row["title"] or ""
+    brand = row.get("brand") or ""
+
+    # Clean packaging noise from title
+    t_clean = re.sub(r"\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b", " ", title, flags=re.I)
+    t_clean = re.sub(r"\b\d+(?:[.,]\d+)?\s*(?:ml|cl|liter|l)\b", " ", t_clean, flags=re.I)
+    t_clean = re.sub(r"\b\d{1,2}[.,]\d\s*%\b", " ", t_clean)
+    t_clean = re.sub(r"\s+", " ", t_clean).strip()
+
+    queries: list[tuple[str, bool]] = []
+    if store == "beerrepublic":
+        # BeerRepublic title already starts with vendor or raw_title; exact brewery + beer name hits cleanly
+        queries.append((t_clean, False))
+        if brand and t_clean.lower().startswith(brand.lower()):
+            bare = t_clean[len(brand):].strip(" -–:")
+            if len(bare) >= 3:
+                queries.append((f"{brand} {bare}", True))
+        else:
+            queries.append((t_clean, True))
+    else:
+        queries.extend(clean_query(t_clean, brand))
+        if brand and brand.lower() not in t_clean.lower():
+            queries.append((f"{brand} {t_clean}", True))
+
+    # Deduplicate
+    seen: set[tuple[str, bool]] = set()
+    out: list[tuple[str, bool]] = []
+    for q, opt in queries:
+        qn = re.sub(r"\s+", " ", q).strip()
+        k = (qn.lower(), opt)
+        if qn and len(qn) >= 2 and k not in seen:
+            seen.add(k)
+            out.append((qn, opt))
+    return out[:3]
+
+
+GENERIC_BRANDS = {"best", "export", "gold", "premium", "classic", "bier", "beer", "eigen", "huismerk", "ah", "jumbo", "dirk", "aldi", "lidl"}
+
+
+def score_candidate(row: dict[str, Any], hit: dict[str, Any]) -> tuple[float, str]:
+    title = row["title"] or ""
+    brand = (row.get("brand") or "").strip()
+    is_af = bool(row.get("is_alcohol_free")) or bool(re.search(r"\b0[.,]0\b|alcoholvrij|alkoholfrei|non[- ]alcoholic", title, re.I))
+    store_abv = row.get("abv")
+
+    h_name = hit.get("beer_name") or ""
+    h_brew = hit.get("brewery_name") or ""
+    h_type = (hit.get("type_name") or "").lower()
+    h_abv = float(hit.get("beer_abv") or 0)
+    h_na = bool(hit.get("is_non_alcoholic")) or h_abv <= 0.55
+    h_cnt = int(hit.get("rating_count") or 0)
+
+    # Hard lock: never cross alcoholic <-> alcohol-free
+    if is_af != h_na:
+        return -10.0, "na_mismatch"
+
+    # Hard lock on ABV when store explicitly provides it
+    if store_abv is not None and not is_af and h_abv > 0:
+        diff = abs(float(store_abv) - h_abv)
+        if diff > 1.5:
+            return -5.0, f"abv_mismatch({store_abv} vs {h_abv})"
+
+    src_full = norm_text(f"{brand} {title}")
+    cand_full = norm_text(f"{h_brew} {h_name}")
+    cand_name = norm_text(h_name)
+    cand_brew = norm_text(h_brew)
+
+    # Strip promotional multi-pack patterns like "7 + 1" or "6+2" before tokenizing
+    title_clean = re.sub(r"\b\d+\s*\+\s*\d+\b", " ", title)
+    src_toks = tokens(f"{brand} {title_clean}", drop_stops=True)
+    src_all = tokens(f"{brand} {title_clean}", drop_stops=False)
+    cand_toks = tokens(f"{h_brew} {h_name}", drop_stops=True)
+    cand_brew_toks = tokens(h_brew, drop_stops=True)
+    brand_norm = norm_text(brand)
+    brand_toks = set() if brand_norm in GENERIC_BRANDS else tokens(brand, drop_stops=True)
+
+    if not src_toks or not cand_toks:
+        return -1.0, "empty_tokens"
+
+    overlap = src_toks & cand_toks
+    distinctive_src = src_toks - GENERIC_STYLE_WORDS - GENERIC_BRANDS
+    distinctive_cand = cand_toks - GENERIC_STYLE_WORDS - GENERIC_BRANDS
+    dist_overlap = distinctive_src & distinctive_cand
+
+    # Special guard: Dutch "Brand" brewery must match Brand Bierbrouwerij, never "Jack Brand"
+    if brand_norm == "brand" and "brand bierbrouwerij" not in cand_brew and cand_brew != "brand":
+        return -4.0, f"brand_brewery_mismatch({h_brew})"
+
+    # Must share at least one distinctive non-style token (or valid non-generic brand match)
+    brand_hit = bool(brand_toks and (brand_toks & (cand_brew_toks | tokens(h_name, drop_stops=True))))
+    if not dist_overlap and not brand_hit:
+        return -2.0, "no_distinctive_overlap"
+
+    # Style contradiction checks (prevents e.g. Witbier -> IPA or Pilsener -> Wheat Wine)
+    style_pen = 0.0
+    if re.search(r"\b(pils|pilsener|pilsner)\b", src_full) and not any(k in h_type for k in ("pils", "lager", "helles", "kölsch", "kolsch", "kellerbier", "non-alcoholic")):
+        style_pen -= 0.55
+    if re.search(r"\b(witbier|weizen|weissbier|hefeweizen|hefe weiss)\b", src_full) and not any(k in h_type for k in ("wheat", "wit", "weizen", "weiss")):
+        style_pen -= 0.55
+    if re.search(r"\b(ipa|neipa)\b", src_full) and not any(k in h_type for k in ("ipa", "pale ale", "ipl")):
+        style_pen -= 0.55
+    if re.search(r"\btripel\b", src_full) and not any(k in h_type for k in ("tripel", "strong golden")):
+        style_pen -= 0.40
+    if re.search(r"\bquadrup(?:el|le)\b", src_full) and not any(k in h_type for k in ("quadrupel", "strong dark")):
+        style_pen -= 0.40
+
+    src_cov = len(overlap) / max(1, len(src_toks))
+    name_cov = len(src_all & tokens(h_name, drop_stops=False)) / max(1, len(tokens(h_name, drop_stops=False)))
+
+    brew_bonus = 0.0
+    if brand and brand_norm not in GENERIC_BRANDS:
+        if brand_norm and (brand_norm in cand_brew or cand_brew in brand_norm or brand_norm in cand_name):
+            brew_bonus = 0.30
+        elif brand_hit:
+            brew_bonus = 0.22
+        elif row["store"] == "beerrepublic":
+            return -3.0, f"br_brewery_mismatch({brand} vs {h_brew})"
+    elif cand_brew_toks and (cand_brew_toks & distinctive_src):
+        brew_bonus = 0.20
+
+    exact_bonus = 0.0
+    if cand_name and len(cand_name) >= 4 and cand_name in src_full:
+        exact_bonus = 0.22
+    elif src_full and cand_full and src_full == cand_full:
+        exact_bonus = 0.35
+
+    abv_bonus = 0.0
+    if store_abv is not None and h_abv > 0:
+        diff = abs(float(store_abv) - h_abv)
+        if diff <= 0.3:
+            abv_bonus = 0.18
+        elif diff <= 0.8:
+            abv_bonus = 0.08
+        else:
+            abv_bonus = -0.15
+
+    # Penalize unprompted special editions, variants, barrel-aged, dunkel, or vintage years
+    edition_pen = 0.0
+    unprompted_variants = (
+        "proeftuin", "vatgerijpt", "tarwewijn", "heritage", "mega blend", "horal",
+        "gisttank", "barrel aged", "barrel selection", "bourbon", "whisky", "whiskey",
+        "rum", "gin", "oak aged", "dunkel", "kristall", "dark", "special edition",
+        "grand cru", "cuvee", "reserve", "reserva", "limited", "radler", "kriek",
+        "cherry", "mango", "lemon", "grapefruit",
+    )
+    for kw in unprompted_variants:
+        if kw in cand_full and kw not in src_full:
+            # Allow "whisky"/"whiskey" spelling equivalence
+            if kw in ("whisky", "whiskey") and ("whisky" in src_full or "whiskey" in src_full):
+                continue
+            edition_pen -= 0.35
+
+    # Penalize vintage years in Untappd name when not present in store title
+    cand_years = set(re.findall(r"\b(19\d{2}|20\d{2})\b", cand_name))
+    src_years = set(re.findall(r"\b(19\d{2}|20\d{2})\b", src_full))
+    if cand_years - src_years:
+        edition_pen -= 0.30
+
+    pop_bonus = 0.0
+    if h_cnt >= 50000:
+        pop_bonus = 0.18
+    elif h_cnt >= 5000:
+        pop_bonus = 0.12
+    elif h_cnt >= 500:
+        pop_bonus = 0.06
+    elif h_cnt >= 50:
+        pop_bonus = 0.02
+    elif h_cnt < 15:
+        pop_bonus = -0.12
+
+    score = (0.45 * src_cov) + (0.35 * name_cov) + brew_bonus + exact_bonus + abv_bonus + edition_pen + style_pen + pop_bonus
+    reason = f"src={src_cov:.2f} name={name_cov:.2f} brew={brew_bonus:.2f} ex={exact_bonus:.2f} ed={edition_pen:.2f} st={style_pen:.2f} pop={pop_bonus:.2f}"
+    return round(score, 3), reason
+
+
+def upsert_untappd_beer(conn: sqlite3.Connection, h: dict[str, Any], now: str) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO untappd_beers (
+            bid, beer_name, brewery_id, brewery_name, type_name,
+            beer_abv, beer_ibu, is_non_alcoholic, rating_score, rating_count,
+            popularity, beer_slug, beer_label, beer_label_hd, brewery_label,
+            in_production, index_date, raw_json, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            int(h["bid"]),
+            h.get("beer_name") or "",
+            h.get("brewery_id"),
+            h.get("brewery_name"),
+            h.get("type_name"),
+            h.get("beer_abv"),
+            h.get("beer_ibu"),
+            1 if h.get("is_non_alcoholic") else 0,
+            h.get("rating_score"),
+            h.get("rating_count"),
+            h.get("popularity"),
+            h.get("beer_slug"),
+            h.get("beer_label"),
+            h.get("beer_label_hd"),
+            h.get("brewery_label"),
+            h.get("in_production"),
+            h.get("index_date"),
+            json.dumps(h, ensure_ascii=False),
+            now,
+        ),
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--stores-db", type=Path, default=DEFAULT_BEER_STORES_DB)
+    ap.add_argument("--untappd-db", type=Path, default=DEFAULT_UNTAPPD_DB)
+    ap.add_argument("--stores", default="", help="Optional comma-separated store filter")
+    ap.add_argument("--recheck-unmatched", action="store_true")
+    ap.add_argument("--force", action="store_true", help="Re-evaluate all matching decisions for selected stores")
+    ap.add_argument("--min-score", type=float, default=0.72)
+    args = ap.parse_args()
+
+    sconn = sqlite3.connect(f"file:{args.stores_db}?mode=ro", uri=True)
+    sconn.row_factory = sqlite3.Row
+    uconn = sqlite3.connect(args.untappd_db, timeout=60.0)
+    uconn.row_factory = sqlite3.Row
+    uconn.executescript(BASE_SCHEMA)
+    uconn.executescript(STORE_MATCH_SCHEMA)
+
+    store_filter = [s.strip().lower() for s in args.stores.split(",") if s.strip()]
+    if store_filter:
+        ph = ",".join("?" for _ in store_filter)
+        rows = [
+            dict(r)
+            for r in sconn.execute(
+                f"SELECT * FROM beer_store_products WHERE active = 1 AND store IN ({ph}) ORDER BY store, sku",
+                store_filter,
+            ).fetchall()
+        ]
+    else:
+        rows = [
+            dict(r)
+            for r in sconn.execute("SELECT * FROM beer_store_products WHERE active = 1 ORDER BY store, sku").fetchall()
+        ]
+    sconn.close()
+
+    existing = {
+        (r["store"], r["sku"]): dict(r)
+        for r in uconn.execute("SELECT store, sku, bid, match_status FROM store_untappd_matches").fetchall()
+    }
+
+    pending: list[dict[str, Any]] = []
+    for r in rows:
+        k = (r["store"], r["sku"])
+        ex = existing.get(k)
+        if not args.force and ex and (ex["match_status"] == "matched" or not args.recheck_unmatched):
+            continue
+        pending.append(r)
+
+    print(f"Total active store SKUs: {len(rows)} | Pending match: {len(pending)}")
+    if not pending:
+        uconn.close()
+        return
+
+    row_queries: list[tuple[dict[str, Any], list[tuple[str, bool]]]] = []
+    unique_queries: list[tuple[str, bool]] = []
+    q_seen: set[tuple[str, bool]] = set()
+    for r in pending:
+        qs = build_store_queries(r)
+        row_queries.append((r, qs))
+        for q in qs:
+            if q not in q_seen:
+                q_seen.add(q)
+                unique_queries.append(q)
+
+    print(f"Querying Untappd Algolia with {len(unique_queries)} unique queries...")
+    hit_lists = algolia_batch(unique_queries, hits_per_page=8)
+    query_hits = dict(zip(unique_queries, hit_lists))
+
+    now = utcnow()
+    stats: dict[str, dict[str, int]] = {}
+    for r, qs in row_queries:
+        st = r["store"]
+        srec = stats.setdefault(st, {"matched": 0, "unmatched": 0})
+        cands_by_bid: dict[int, dict[str, Any]] = {}
+        for q in qs:
+            for h in query_hits.get(q, [])[:8]:
+                bid = int(h["bid"])
+                if bid not in cands_by_bid:
+                    cands_by_bid[bid] = h
+
+        best_score = -99.0
+        best_hit: dict[str, Any] | None = None
+        best_reason = "no_hits"
+        for h in cands_by_bid.values():
+            sc, reason = score_candidate(r, h)
+            if sc > best_score:
+                best_score = sc
+                best_hit = h
+                best_reason = reason
+
+        if best_hit is not None and best_score >= args.min_score:
+            upsert_untappd_beer(uconn, best_hit, now)
+            uconn.execute(
+                """
+                INSERT OR REPLACE INTO store_untappd_matches (
+                    store, sku, bid, match_status, confidence, method, reason, matched_at
+                ) VALUES (?, ?, ?, 'matched', ?, 'algolia_scored_v1', ?, ?)
+                """,
+                (st, r["sku"], int(best_hit["bid"]), best_score, best_reason, now),
+            )
+            srec["matched"] += 1
+        else:
+            uconn.execute(
+                """
+                INSERT OR REPLACE INTO store_untappd_matches (
+                    store, sku, bid, match_status, confidence, method, reason, matched_at
+                ) VALUES (?, ?, NULL, 'unmatched', ?, 'algolia_scored_v1', ?, ?)
+                """,
+                (st, r["sku"], max(0.0, best_score), best_reason, now),
+            )
+            srec["unmatched"] += 1
+
+    uconn.commit()
+    uconn.close()
+    print(json.dumps(stats, indent=2))
+
+
+if __name__ == "__main__":
+    main()

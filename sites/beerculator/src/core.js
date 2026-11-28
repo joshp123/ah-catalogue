@@ -1,8 +1,8 @@
 /**
- * Pure domain core for Beerculator.
- * Zero DOM dependencies: resolves active-today Europe/Amsterdam bonus pricing,
- * classifies Untappd styles into human beer categories, computes the 0.15★
- * dominance-trimmed best-value band, window membership, sorting, and aisle lookup.
+ * Pure domain core for Beerculator (multi-store).
+ * Zero DOM dependencies: store registry, active-today Europe/Amsterdam bonus
+ * resolution, Untappd style taxonomy, 0.15★ dominance-trimmed best-value band,
+ * cross-store pack deduplication, sorting, and aisle lookup.
  */
 
 export const BAND_EPS = 0.15;
@@ -13,9 +13,28 @@ export const BEER_TABS = [
   { id: "na", label: "0.0", color: "#225c6e", dotColor: "#58a6bd" },
 ];
 
+export const STORES = [
+  { id: "ah", label: "Albert Heijn", shortLabel: "AH", kind: "supermarket", color: "#00ade6" },
+  { id: "jumbo", label: "Jumbo", shortLabel: "Jumbo", kind: "supermarket", color: "#e5a000" },
+  { id: "dirk", label: "Dirk", shortLabel: "Dirk", kind: "supermarket", color: "#d62828" },
+  { id: "picnic", label: "Picnic", shortLabel: "Picnic", kind: "supermarket", color: "#2c8c5e" },
+  { id: "lidl", label: "Lidl", shortLabel: "Lidl", kind: "supermarket", color: "#0050aa" },
+  { id: "aldi", label: "Aldi", shortLabel: "Aldi", kind: "supermarket", color: "#00a0df" },
+  { id: "hanos", label: "HANOS", shortLabel: "HANOS", kind: "wholesale", color: "#8b3a62" },
+  { id: "drankdozijn", label: "Drankdozijn", shortLabel: "Drankdozijn", kind: "specialist", color: "#8c5a2b" },
+  { id: "beerrepublic", label: "BeerRepublic", shortLabel: "BeerRepublic", kind: "specialist", color: "#c94a1c" },
+];
+
+export const ALL_STORE_IDS = STORES.map((s) => s.id);
+const STORE_MAP = new Map(STORES.map((s) => [s.id, s]));
+
+export function getStoreMeta(id) {
+  return STORE_MAP.get(id) || { id: id || "ah", label: id || "AH", shortLabel: id || "AH", kind: "supermarket", color: "#576d5f" };
+}
+
 export const STYLE_DEFS = {
   beer: [
-    { id: "all", label: "All beers", description: "Every matched alcoholic beer and cider at Albert Heijn." },
+    { id: "all", label: "All beers", description: "Every matched alcoholic beer and cider across selected stores." },
     { id: "pils_lager", label: "Pils & lager", description: "Crisp everyday pilsners and lagers (Hertog Jan, Heineken, Corona)." },
     { id: "blond", label: "Blond", description: "Smooth, lightly malty blond ales under 7.5% (Leffe Blonde, Brugse Zot)." },
     { id: "tripel_strong", label: "Tripel & strong", description: "Strong golden Belgian ales and tripels at 7.5%+ (Tripel Karmeliet, Duvel, La Chouffe)." },
@@ -45,14 +64,14 @@ export function getAxisMeta(axis) {
       switchLabel: "· Back to €/L",
       colLabel: "Price / unit",
       suffix: "/unit",
-      minDom: 0.22,
-      maxDomCap: 2.6,
-      defaultMin: 0.22,
+      minDom: 0.2,
+      maxDomCap: 3.5,
+      defaultMin: 0.2,
       defaultMax: 1.0,
-      ticks: [0.25, 0.4, 0.6, 1.0, 1.5, 2.2],
+      ticks: [0.25, 0.4, 0.6, 1.0, 1.5, 2.5],
       presets: [
-        { id: "all", label: "All", min: 0.22, max: 99 },
-        { id: "low", label: "Under €0.50", min: 0.22, max: 0.5 },
+        { id: "all", label: "All", min: 0.2, max: 99 },
+        { id: "low", label: "Under €0.50", min: 0.2, max: 0.5 },
         { id: "mid", label: "€0.50 to €1", min: 0.5, max: 1.0 },
         { id: "high", label: "€1+", min: 1.0, max: 99 },
       ],
@@ -70,16 +89,16 @@ export function getAxisMeta(axis) {
     switchLabel: "· Compare €/unit",
     colLabel: "Price / litre",
     suffix: "/L",
-    minDom: 1.1,
-    maxDomCap: 16.0,
-    defaultMin: 1.1,
-    defaultMax: 6.0,
-    ticks: [1.5, 2.5, 4, 6, 9, 14],
+    minDom: 1.0,
+    maxDomCap: 35.0,
+    defaultMin: 1.0,
+    defaultMax: 8.0,
+    ticks: [1.5, 2.5, 4, 6, 10, 16, 25],
     presets: [
-      { id: "all", label: "All", min: 1.1, max: 99 },
-      { id: "low", label: "Under €3", min: 1.1, max: 3.0 },
-      { id: "mid", label: "€3 to €6", min: 3.0, max: 6.0 },
-      { id: "high", label: "€6+", min: 6.0, max: 99 },
+      { id: "all", label: "All", min: 1.0, max: 99 },
+      { id: "low", label: "Under €3", min: 1.0, max: 3.0 },
+      { id: "mid", label: "€3 to €8", min: 3.0, max: 8.0 },
+      { id: "high", label: "€8+", min: 8.0, max: 99 },
     ],
     fmt: (v) => `€${v.toFixed(2)}`,
     fmtHandle: (v) => `€${v.toFixed(2)}/L`,
@@ -99,7 +118,7 @@ export function getAmsterdamToday() {
 }
 
 /**
- * Re-evaluate a pack's active price in Europe/Amsterdam time so upcoming Monday
+ * Re-evaluate a pack's active price in Europe/Amsterdam time so upcoming
  * bonuses activate automatically at midnight and never leak early.
  */
 export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
@@ -114,7 +133,7 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
   let isBonus = pk.is_bonus;
   let upcoming = pk.upcoming_bonus;
 
-  if (!isFuture && !isExpired && upcoming && upcoming.price_eur && upcoming.min_qty <= 1) {
+  if (!isFuture && !isExpired && upcoming && upcoming.price_eur && (upcoming.min_qty || 1) <= 1) {
     eur = upcoming.price_eur;
     was = reg > eur ? reg : null;
     isBonus = Boolean(was);
@@ -132,6 +151,8 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
 
   return {
     ...pk,
+    store: pk.store || "ah",
+    url: pk.url || pk.ah_url || null,
     price_eur: eur,
     price_was_eur: was,
     is_bonus: isBonus,
@@ -143,6 +164,7 @@ export function resolvePackPricing(pk, abv, todayNl = getAmsterdamToday()) {
 
 export function formatReviews(n) {
   if (n == null) return "";
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M reviews`;
   if (n >= 10000) return `${Math.round(n / 1000)}k reviews`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k reviews`;
   return `${n} reviews`;
@@ -150,6 +172,7 @@ export function formatReviews(n) {
 
 export function formatReviewsShort(n) {
   if (n == null) return "";
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
   if (n >= 10000) return `${Math.round(n / 1000)}k`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return `${n}`;
@@ -170,13 +193,34 @@ export function computeViewModel(allBeers, state) {
   const ax = state.tab === "na" ? "ppl" : state.axis;
   const meta = getAxisMeta(ax);
   const todayNl = getAmsterdamToday();
+  const activeStores = state.stores;
+
+  const availableStoresSet = new Set();
+  for (const b of allBeers) {
+    for (const pk of b.packs || []) {
+      availableStoresSet.add(pk.store || "ah");
+    }
+  }
+  const availableStores = STORES.filter((s) => availableStoresSet.has(s.id));
 
   const tabCounts = { beer: 0, na: 0 };
+  const storeCounts = {};
+  for (const s of STORES) storeCounts[s.id] = 0;
+
   for (const b of allBeers) {
-    if (tabCounts[b.tab] !== undefined) tabCounts[b.tab] += 1;
+    const storesInBeer = new Set((b.packs || []).map((pk) => pk.store || "ah"));
+    const matchesStore = [...storesInBeer].some((st) => activeStores.has(st));
+    if (matchesStore && tabCounts[b.tab] !== undefined) tabCounts[b.tab] += 1;
+    if (b.tab === state.tab) {
+      for (const st of storesInBeer) {
+        if (storeCounts[st] !== undefined) storeCounts[st] += 1;
+      }
+    }
   }
 
-  const tabPool = allBeers.filter((b) => b.tab === state.tab);
+  const tabPool = allBeers.filter(
+    (b) => b.tab === state.tab && (b.packs || []).some((pk) => activeStores.has(pk.store || "ah"))
+  );
   const styleDefs = STYLE_DEFS[state.tab] || STYLE_DEFS.beer;
   const styleCounts = {};
   for (const def of styleDefs) {
@@ -189,12 +233,14 @@ export function computeViewModel(allBeers, state) {
   for (const b of tabPool) {
     if (state.styleFilter !== "all" && b.style_group !== state.styleFilter) continue;
     const resolvedPacks = b.packs
+      .filter((pk) => activeStores.has(pk.store || "ah"))
       .map((pk) => resolvePackPricing(pk, b.abv, todayNl))
       .filter((pk) => pk[metricKey] != null && pk[metricKey] > 0);
     if (!resolvedPacks.length) continue;
     resolvedPacks.sort((a, c) => a[metricKey] - c[metricKey] || a.price_eur - c.price_eur);
     const bp = resolvedPacks[0];
-    universeRaw.push({ b, bp, resolvedPacks, x: bp[metricKey], y: b.rating });
+    const storeSet = new Set(resolvedPacks.map((pk) => pk.store));
+    universeRaw.push({ b, bp, resolvedPacks, storeCount: storeSet.size, x: bp[metricKey], y: b.rating });
   }
 
   universeRaw.sort((a, c) => a.x - c.x || c.y - a.y || (c.b.ratings_count || 0) - (a.b.ratings_count || 0));
@@ -217,7 +263,7 @@ export function computeViewModel(allBeers, state) {
   };
 
   const maxDom = universeRaw.length
-    ? Math.max(ax === "ppu" ? 1.8 : 8.0, Math.min(meta.maxDomCap, Math.ceil(universeRaw[universeRaw.length - 1].x * 1.08 * 10) / 10))
+    ? Math.max(ax === "ppu" ? 1.8 : 12.0, Math.min(meta.maxDomCap, Math.ceil(universeRaw[universeRaw.length - 1].x * 1.08 * 10) / 10))
     : meta.maxDomCap;
 
   const stackSeen = new Map();
@@ -246,6 +292,8 @@ export function computeViewModel(allBeers, state) {
   return {
     ax,
     meta,
+    availableStores,
+    storeCounts,
     tabCounts,
     styleDefs,
     styleCounts,

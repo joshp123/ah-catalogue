@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Beerculator | Best-Value Albert Heijn Beers on Untappd</title>
+  <title>Beerculator | Best-Value Dutch Beers on Untappd</title>
   <link rel="stylesheet" href="./styles/fonts.css" />
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/app.css" />
@@ -15,7 +15,10 @@
       <div class="topbar-left">
         <h1 class="brand">Beerculator</h1>
         <nav class="type-nav" id="type-nav" role="tablist" aria-label="Beer type"></nav>
-        <a class="sibling-link" href="https://albertwine.jjpcodes.com" title="Switch to Albert Wine">Wine ↗</a>
+        <div class="site-switch" role="navigation" aria-label="Switch between Beer and Wine">
+          <span class="site-switch-active" aria-current="page">Beer</span>
+          <a class="site-switch-link" href="https://albertwine.jjpcodes.com" title="Switch to Albert Wine">Wine</a>
+        </div>
       </div>
       <div class="search-wrap">
         <input
@@ -33,10 +36,15 @@
 
   <div class="page">
 
-    <!-- Zone 1: Style filters (horizontal snap rail on phone, clean pills on desktop) -->
+    <!-- Zone 1: Style filters + Multi-store toggles -->
     <div class="style-bar">
       <span class="style-label">Style:</span>
       <div class="style-chips" id="style-chips" role="group" aria-label="Beer style"></div>
+    </div>
+
+    <div class="store-bar" id="store-bar" hidden>
+      <span class="style-label">Stores:</span>
+      <div class="store-chips" id="store-chips" role="group" aria-label="Beer stores"></div>
     </div>
 
     <!-- Zone 2: Primary object — Interactive Value Band Chart -->
@@ -45,7 +53,7 @@
         <div class="chart-legend">
           <span class="lg-item"><span class="lg-band"></span><span>Best-value band</span></span>
           <span class="lg-item"><span class="lg-dot-solid"></span><span>In range (<span id="legend-selected-count">0</span>)</span></span>
-          <span class="lg-item"><span class="lg-dot-bonus"></span><span>Bonus</span></span>
+          <span class="lg-item"><span class="lg-dot-bonus"></span><span>Bonus / offer</span></span>
           <span class="lg-item lg-item-secondary"><span class="lg-dot-hollow"></span><span>Other prices</span></span>
           <span class="lg-item lg-item-secondary"><span class="lg-dot-below"></span><span>Below band</span></span>
           <span class="lg-item" id="legend-pinned" hidden><span class="lg-dot-pinned"></span><span>Searched beer</span></span>
@@ -82,7 +90,7 @@
           </div>
           <button type="button" class="bonus-toggle" id="offer-only" aria-pressed="false">
             <span class="bonus-toggle-dot"></span>
-            <span>Bonus only</span>
+            <span>Bonus / offers</span>
           </button>
         </div>
         <div class="window-count" id="window-count"></div>
@@ -97,12 +105,12 @@
       <button type="button" class="btn-quiet" id="clear-pin-btn">Clear pin</button>
     </aside>
 
-    <!-- Zone 3: Aligned 6-column table (desktop) + 3-line card list (phone) -->
+    <!-- Zone 3: Aligned 6-column table (desktop) + 3-line card list (tablet/phone) -->
     <main class="table-wrap">
       <table class="beer-table" id="beer-table" aria-label="Best-value beers in selected price range">
         <colgroup>
           <col class="c-beer" />
-          <col class="c-abv" />
+          <col class="c-store" />
           <col class="c-rating" />
           <col class="c-metric" />
           <col class="c-pack" />
@@ -111,7 +119,7 @@
         <thead>
           <tr>
             <th>Beer</th>
-            <th class="num">ABV</th>
+            <th>Store</th>
             <th class="num">
               <button type="button" class="sort-btn" id="sort-rating" data-sort="rating">Untappd ↓</button>
             </th>
@@ -153,11 +161,11 @@
       <div class="drawer-kv" id="drawer-kv"></div>
 
       <div class="drawer-packs-wrap">
-        <div class="packs-heading">All Albert Heijn packs</div>
+        <div class="packs-heading">All packs across stores</div>
         <table class="pack-table">
           <thead>
             <tr>
-              <th>Pack</th>
+              <th>Store &amp; pack</th>
               <th class="num">Shelf</th>
               <th class="num" id="drawer-col-metric">Price / litre</th>
             </tr>
@@ -167,7 +175,7 @@
       </div>
 
       <div class="drawer-actions">
-        <a class="btn-primary" id="drawer-ah-link" href="#" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
+        <a class="btn-primary" id="drawer-ah-link" href="#" target="_blank" rel="noopener noreferrer">Open store ↗</a>
         <a class="btn-secondary" id="drawer-ut-link" href="#" target="_blank" rel="noopener noreferrer">View on Untappd ↗</a>
       </div>
     </div>

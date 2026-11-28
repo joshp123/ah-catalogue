@@ -5,7 +5,7 @@
  * and two-way hover/click sync with the beer table.
  */
 
-import { BAND_EPS, formatReviewsShort, getTabMeta } from "./core.js";
+import { BAND_EPS, formatReviewsShort, getStoreMeta, getTabMeta } from "./core.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FONT_SANS = '"Karla", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
@@ -141,8 +141,9 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       ? { top: 18, right: 14, bottom: 36, left: 32 }
       : { top: 22, right: 20, bottom: 38, left: 40 };
 
+    const maxRatingSeen = vm.points.length ? Math.max(...vm.points.map((p) => p.y)) : 4.1;
     const minR = state.tab === "na" ? 2.2 : 2.65;
-    const maxR = 4.15;
+    const maxR = Math.max(4.15, Math.ceil((maxRatingSeen + 0.08) * 10) / 10);
     const accentColor = getTabMeta(state.tab).color;
 
     const plotW = W - pad.left - pad.right;
@@ -215,7 +216,11 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
     });
     svg.append(winRect, wxMinEl, wxMaxEl);
 
-    const yTicks = state.tab === "na" ? [2.4, 2.8, 3.2, 3.6, 4.0] : [2.8, 3.1, 3.4, 3.7, 4.0];
+    const yTicks = state.tab === "na"
+      ? [2.4, 2.8, 3.2, 3.6, 4.0]
+      : maxR > 4.25
+        ? [2.8, 3.2, 3.6, 4.0, 4.4]
+        : [2.8, 3.1, 3.4, 3.7, 4.0];
     for (const r of yTicks) {
       const y = yOf(r);
       svg.appendChild(el("line", { x1: pad.left, y1: y, x2: W - pad.right, y2: y, stroke: GRID_COLOR, "pointer-events": "none" }));
@@ -353,9 +358,11 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
       const entry = { circle, cx, cy, p, inSelection: false };
 
       circle.addEventListener("pointerenter", () => {
+        const sm = getStoreMeta(p.bp.store);
+        const dealWord = p.bp.store === "ah" ? "Bonus" : "Offer";
         const status = entry.inSelection
           ? p.bp.is_bonus
-            ? `Bonus deal in value band (was €${p.bp.price_was_eur.toFixed(2)})`
+            ? `${dealWord} in value band (was €${p.bp.price_was_eur.toFixed(2)})`
             : "In value band"
           : p.inBand
             ? "In value band (outside range)"
@@ -363,7 +370,7 @@ export function createBandChart({ svg, tooltip, onWindowLive, onHoverBid, onSele
         tooltip.innerHTML = `
           <div class="tt-title">${p.b.display_name}</div>
           <div class="tt-meta">${vm.meta.fmt(p.x)}${vm.meta.suffix} · ${p.y.toFixed(2)}★ (${formatReviewsShort(p.b.ratings_count)}) · ${p.b.abv.toFixed(1)}%</div>
-          <div class="tt-meta">${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}</div>
+          <div class="tt-meta">${sm.shortLabel} · ${p.bp.pack_label} · €${p.bp.price_eur.toFixed(2)} · ${status}</div>
         `;
         tooltip.hidden = false;
         const left = Math.min(W - 245, Math.max(8, cx + 12));

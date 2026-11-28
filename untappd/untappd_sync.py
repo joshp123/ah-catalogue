@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import re
 import sqlite3
@@ -21,27 +22,27 @@ DEFAULT_AH_DB = Path("/Users/josh/grocery-catalogue/ah.sqlite")
 DEFAULT_UNTAPPD_DB = Path("/Users/josh/grocery-catalogue/untappd.sqlite")
 
 AH_BEER_CATEGORIES = (
-    "Bier, wijn, aperitieven/Bier/Pils",
-    "Bier, wijn, aperitieven/Bier/Alcoholvrij bier",
-    "Bier, wijn, aperitieven/Bier/Blond bier",
-    "Bier, wijn, aperitieven/Bier/Tripel bier",
-    "Bier, wijn, aperitieven/Bier/IPA bier",
-    "Bier, wijn, aperitieven/Bier/Radler",
-    "Bier, wijn, aperitieven/Bier/Witbier",
-    "Bier, wijn, aperitieven/Bier/Weizen bier",
-    "Bier, wijn, aperitieven/Bier/Donker bier",
-    "Bier, wijn, aperitieven/Bier/Dubbel bier",
-    "Bier, wijn, aperitieven/Bier/Quadrupel bier",
-    "Bier, wijn, aperitieven/Bier/Bockbier",
-    "Bier, wijn, aperitieven/Bier/Fruitbier",
-    "Bier, wijn, aperitieven/Bier/Amber bier",
-    "Bier, wijn, aperitieven/Bier/Lager bier",
-    "Bier, wijn, aperitieven/Bier/Sterk bier",
-    "Bier, wijn, aperitieven/Bier/Seizoensbier",
-    "Bier, wijn, aperitieven/Bier/Overig speciaalbier",
-    "Bier, wijn, aperitieven/Bier/Cider",
-    "Bier, wijn, aperitieven/Bier/Glutenvrij bier",
-    "Bier, wijn, aperitieven/Bier/Trappist",
+    "Bier, wijn, aperitieven/Alcoholvrij IPA",
+    "Bier, wijn, aperitieven/Alcoholvrij blond, dubbel, tripel",
+    "Bier, wijn, aperitieven/Alcoholvrij pils",
+    "Bier, wijn, aperitieven/Alcoholvrij wit, weizen, radler",
+    "Bier, wijn, aperitieven/Blond bier",
+    "Bier, wijn, aperitieven/Bockbier",
+    "Bier, wijn, aperitieven/Cider",
+    "Bier, wijn, aperitieven/Dubbel, tripel, quadrupel bier",
+    "Bier, wijn, aperitieven/IPA",
+    "Bier, wijn, aperitieven/Mexicaans bier",
+    "Bier, wijn, aperitieven/Pils blik",
+    "Bier, wijn, aperitieven/Pils fles",
+    "Bier, wijn, aperitieven/Pils krat",
+    "Bier, wijn, aperitieven/Porter en stout bier",
+    "Bier, wijn, aperitieven/Radler",
+    "Bier, wijn, aperitieven/Rosé bier, fruitbier",
+    "Bier, wijn, aperitieven/Rosé bier, fruitbier 0.0",
+    "Bier, wijn, aperitieven/Saison bier",
+    "Bier, wijn, aperitieven/Wit en weizen",
+    "Bier, wijn, aperitieven/Zwaar bier",
+    "Glutenvrij/Glutenvrij bier",
 )
 
 SCHEMA = """
@@ -137,37 +138,34 @@ def parse_pack_volume(size: str | None, title: str | None = None) -> tuple[int, 
 
 
 def load_ah_beers(ah_db: Path) -> list[dict[str, Any]]:
-    """Read active single-beer/cider SKUs from ah.sqlite (read-only)."""
+    """Read active single-beer/cider SKUs from ah.sqlite current_products view (read-only)."""
     conn = sqlite3.connect(f"file:{ah_db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in AH_BEER_CATEGORIES)
     rows = conn.execute(
         f"""
         SELECT
-            p.webshop_id AS sku,
-            p.title,
-            p.brand,
-            p.main_category,
-            p.sub_category,
-            p.sales_unit_size AS size,
-            p.is_private_label AS private_label,
-            p.web_path,
-            p.image_url,
-            p.kcal_per_100 AS kcal_100ml,
-            pr.price_now_cents,
-            pr.price_was_cents,
-            pr.effective_unit_price_cents,
-            pr.min_qualifying_qty,
-            pr.promo_eligibility,
-            pr.bonus_start_date,
-            pr.bonus_end_date,
-            pr.discount_desc
-        FROM products p
-        JOIN latest_prices pr ON pr.webshop_id = p.webshop_id
-        WHERE p.is_available = 1
-          AND pr.price_now_cents > 0
-          AND (p.main_category || '/' || p.sub_category) IN ({placeholders})
-        ORDER BY p.webshop_id
+            sku,
+            title,
+            brand,
+            category,
+            sales_unit_size AS size,
+            private_label,
+            web_path,
+            primary_image_url AS image_url,
+            price_now_cents,
+            price_was_cents,
+            effective_unit_price_cents,
+            min_qualifying_qty,
+            promo_eligibility,
+            bonus_start_date,
+            bonus_end_date,
+            discount_desc
+        FROM current_products
+        WHERE active = 1
+          AND price_now_cents > 0
+          AND category IN ({placeholders})
+        ORDER BY sku
         """,
         AH_BEER_CATEGORIES,
     ).fetchall()
@@ -180,10 +178,10 @@ def load_ah_beers(ah_db: Path) -> list[dict[str, Any]]:
         d["pack_count"] = pc
         d["unit_ml"] = uml
         d["volume_l"] = vol_l
-        d["category"] = f"{d.pop('main_category', '')}/{d.pop('sub_category', '')}"
         t_low = (d.get("title") or "").lower()
         d["is_alc_free_hint"] = (
-            "alcoholvrij" in d["category"].lower()
+            "alcoholvrij" in (d.get("category") or "").lower()
+            or "0.0" in (d.get("category") or "").lower()
             or bool(re.search(r"\b0[.,]0\b|alcoholvrij|non[- ]alcoholic|alkoholfrei", t_low))
         )
         out.append(d)
@@ -260,32 +258,47 @@ def clean_query(title: str, brand: str | None) -> list[tuple[str, bool]]:
     return out
 
 
-def algolia_batch(queries: list[tuple[str, bool]], hits_per_page: int = 8) -> list[list[dict[str, Any]]]:
-    results: list[list[dict[str, Any]]] = []
+def _algolia_chunk(chunk: list[tuple[str, bool]], hits_per_page: int) -> list[list[dict[str, Any]]]:
+    reqs = []
+    for q, opt in chunk:
+        p = {"query": q, "hitsPerPage": hits_per_page}
+        if opt:
+            p["removeWordsIfNoResults"] = "allOptional"
+        reqs.append({"indexName": "beer", "params": urllib.parse.urlencode(p)})
+    payload = {"requests": reqs}
+    req = urllib.request.Request(
+        MULTI_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "X-Algolia-Application-Id": APP_ID,
+            "X-Algolia-API-Key": API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return [r.get("hits", []) for r in data.get("results", [])]
+
+
+def algolia_batch(queries: list[tuple[str, bool]], hits_per_page: int = 8, workers: int = 6) -> list[list[dict[str, Any]]]:
     chunk_size = 40
-    for i in range(0, len(queries), chunk_size):
-        chunk = queries[i : i + chunk_size]
-        reqs = []
-        for q, opt in chunk:
-            p = {"query": q, "hitsPerPage": hits_per_page}
-            if opt:
-                p["removeWordsIfNoResults"] = "allOptional"
-            reqs.append({"indexName": "beer", "params": urllib.parse.urlencode(p)})
-        payload = {"requests": reqs}
-        req = urllib.request.Request(
-            MULTI_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "X-Algolia-Application-Id": APP_ID,
-                "X-Algolia-API-Key": API_KEY,
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        for r in data.get("results", []):
-            results.append(r.get("hits", []))
+    chunks = [queries[i : i + chunk_size] for i in range(0, len(queries), chunk_size)]
+    if len(chunks) <= 1 or workers <= 1:
+        results: list[list[dict[str, Any]]] = []
+        for ch in chunks:
+            results.extend(_algolia_chunk(ch, hits_per_page))
+        return results
+
+    chunk_results: list[list[list[dict[str, Any]]]] = [[] for _ in chunks]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(_algolia_chunk, ch, hits_per_page): idx for idx, ch in enumerate(chunks)}
+        for fut in concurrent.futures.as_completed(futs):
+            chunk_results[futs[fut]] = fut.result()
+
+    results = []
+    for cr in chunk_results:
+        results.extend(cr)
     return results
 
 

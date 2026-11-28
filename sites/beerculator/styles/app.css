@@ -122,20 +122,36 @@ a {
   font-weight: 400;
 }
 
-.sibling-link {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--outer-muted);
-  text-decoration: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
+.site-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--outer-chip-border);
+  background: var(--outer-chip-bg);
+  font-size: var(--text-xs);
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.sibling-link:hover {
+.site-switch-active {
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.site-switch-link {
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  color: var(--outer-muted);
+  text-decoration: none;
+}
+
+.site-switch-link:hover {
   color: #ffffff;
-  border-color: var(--outer-muted);
 }
 
 /* Aisle lookup search */
@@ -232,12 +248,21 @@ a {
   padding: var(--space-4) var(--space-6) 44px;
 }
 
-/* Zone 1: Style filters above the chart */
-.style-bar {
+/* Zone 1: Style filters + Store toggles above the chart */
+.style-bar,
+.store-bar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.store-bar {
   margin-bottom: var(--space-3);
+}
+
+.store-bar[hidden] {
+  display: none;
 }
 
 .style-label {
@@ -245,13 +270,77 @@ a {
   font-weight: 600;
   color: var(--outer-muted);
   flex-shrink: 0;
+  min-width: 44px;
 }
 
-.style-chips {
+.style-chips,
+.store-chips {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
+}
+
+.store-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--outer-chip-border);
+  background: var(--outer-chip-bg);
+  color: var(--outer-muted);
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.store-chip:hover {
+  opacity: 1;
+}
+
+.store-chip.active {
+  background: var(--bg-surface);
+  border-color: var(--bg-surface);
+  color: var(--ink);
+  font-weight: 700;
+  opacity: 1;
+}
+
+.store-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.store-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.store-more {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  margin-top: 1px;
+  padding-left: 14px;
+}
+
+.m-store {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-secondary);
+  font-weight: 600;
 }
 
 .style-chip {
@@ -741,12 +830,12 @@ a {
   font-weight: 700;
 }
 
-.beer-table col.c-beer { width: 31%; }
-.beer-table col.c-abv { width: 7%; }
+.beer-table col.c-beer { width: 30%; }
+.beer-table col.c-store { width: 12%; }
 .beer-table col.c-rating { width: 13%; }
 .beer-table col.c-metric { width: 12%; }
-.beer-table col.c-pack { width: 23%; }
-.beer-table col.c-buy { width: 14%; }
+.beer-table col.c-pack { width: 20%; }
+.beer-table col.c-buy { width: 13%; }
 
 .beer-table tbody tr {
   cursor: pointer;
@@ -1231,9 +1320,10 @@ a {
     padding: 10px var(--space-3) calc(36px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Single-row horizontal scrolling pill rail (no multi-row chip wall) */
-  .style-bar {
-    margin-bottom: 10px;
+  /* Single-row horizontal scrolling pill rails (style + stores) */
+  .style-bar,
+  .store-bar {
+    margin-bottom: 8px;
     margin-left: calc(-1 * var(--space-3));
     margin-right: calc(-1 * var(--space-3));
     padding-left: var(--space-3);
@@ -1241,11 +1331,16 @@ a {
     overflow: hidden;
   }
 
+  .store-bar {
+    margin-bottom: 10px;
+  }
+
   .style-label {
     display: none;
   }
 
-  .style-chips {
+  .style-chips,
+  .store-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -1258,11 +1353,13 @@ a {
     mask-image: linear-gradient(to right, #000 88%, transparent 100%);
   }
 
-  .style-chips::-webkit-scrollbar {
+  .style-chips::-webkit-scrollbar,
+  .store-chips::-webkit-scrollbar {
     display: none;
   }
 
-  .style-chip {
+  .style-chip,
+  .store-chip {
     scroll-snap-align: start;
     display: inline-flex;
     align-items: center;

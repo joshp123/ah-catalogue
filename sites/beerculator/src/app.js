@@ -1,10 +1,12 @@
 /**
- * Main UI controller for Beerculator.
+ * Main UI controller for Beerculator (multi-store).
  * Defaults strictly to Price per litre (€/L) with a quiet optional €/unit lens on Beer,
- * horizontal snap-scrolling style rail on mobile, 1-fact table columns, and pack drawer.
+ * multi-store toggle chips, intact Bonus/Offer filter button, horizontal mobile rails,
+ * 1-fact table columns, and cross-store pack comparison drawer.
  */
 
 import {
+  ALL_STORE_IDS,
   BEER_TABS,
   computeViewModel,
   findBetterAlternative,
@@ -12,6 +14,7 @@ import {
   formatReviewsShort,
   formatShortWeekday,
   getAxisMeta,
+  getStoreMeta,
   resolvePackPricing,
   searchAllBeers,
 } from "./core.js";
@@ -22,6 +25,7 @@ const state = {
   tab: "beer",
   axis: "ppl",
   styleFilter: "all",
+  stores: new Set(ALL_STORE_IDS),
   offerOnly: false,
   minPrice: initMeta.defaultMin,
   maxPrice: initMeta.defaultMax,
@@ -104,6 +108,43 @@ function renderStyleChips(vm) {
   }
 }
 
+function renderStoreChips(vm) {
+  const row = $("store-bar");
+  const wrap = $("store-chips");
+  if (!vm.availableStores || vm.availableStores.length <= 1) {
+    row.hidden = true;
+    return;
+  }
+  row.hidden = false;
+  wrap.innerHTML = "";
+  const availIds = vm.availableStores.map((s) => s.id);
+
+  for (const s of vm.availableStores) {
+    const active = state.stores.has(s.id);
+    const count = vm.storeCounts[s.id] || 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `store-chip${active ? " active" : ""}`;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.title = `${s.label} (${count} matched)`;
+    btn.innerHTML = `<span class="store-dot" style="background:${s.color}"></span><span>${s.shortLabel}</span><span class="chip-count">${count}</span>`;
+    btn.addEventListener("click", () => {
+      const currentlyActive = availIds.filter((id) => state.stores.has(id));
+      if (state.stores.has(s.id)) {
+        if (currentlyActive.length === 1) {
+          state.stores = new Set(availIds);
+        } else {
+          state.stores.delete(s.id);
+        }
+      } else {
+        state.stores.add(s.id);
+      }
+      render({ rebuildChart: true });
+    });
+    wrap.appendChild(btn);
+  }
+}
+
 function renderPresetsAndInputs(vm) {
   const wrap = $("preset-group");
   wrap.innerHTML = "";
@@ -135,15 +176,27 @@ function renderPresetsAndInputs(vm) {
   bonusBtn.setAttribute("aria-pressed", String(state.offerOnly));
 }
 
+function dealPillText(bp) {
+  const pct = Math.round((1 - bp.price_eur / bp.price_was_eur) * 100);
+  if (bp.store === "ah") {
+    return {
+      cls: bp.is_online_only ? "bonus-pill bonus-pill-online" : "bonus-pill",
+      txt: bp.is_online_only ? `ONLINE −${pct}%` : `BONUS −${pct}%`,
+    };
+  }
+  return {
+    cls: "bonus-pill",
+    txt: pct >= 5 ? `DEAL −${pct}%` : "OFFER",
+  };
+}
+
 function packBlockHtml(bp) {
   let priceLine = `<span class="price-main">€${bp.price_eur.toFixed(2)}</span>`;
   let tag = "";
   if (bp.price_was_eur) {
-    const pct = Math.round((1 - bp.price_eur / bp.price_was_eur) * 100);
-    const cls = bp.is_online_only ? "bonus-pill bonus-pill-online" : "bonus-pill";
-    const txt = bp.is_online_only ? `ONLINE −${pct}%` : `BONUS −${pct}%`;
+    const pill = dealPillText(bp);
     priceLine = `<span class="price-was">€${bp.price_was_eur.toFixed(2)}</span><span class="price-main">€${bp.price_eur.toFixed(2)}</span>`;
-    tag = `<span class="${cls}">${txt}</span>`;
+    tag = `<span class="${pill.cls}">${pill.txt}</span>`;
   } else if (bp.upcoming_bonus) {
     tag = `<span>· €${bp.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(bp.upcoming_bonus.start_date)}</span>`;
   } else if (bp.multibuy) {
@@ -154,10 +207,8 @@ function packBlockHtml(bp) {
 
 function mobilePackHtml(bp) {
   if (bp.price_was_eur) {
-    const pct = Math.round((1 - bp.price_eur / bp.price_was_eur) * 100);
-    const cls = bp.is_online_only ? "bonus-pill bonus-pill-online" : "bonus-pill";
-    const txt = bp.is_online_only ? `ONLINE −${pct}%` : `BONUS −${pct}%`;
-    return `<span class="pack-size">${bp.pack_label}</span> <span class="price-was">€${bp.price_was_eur.toFixed(2)}</span> <span class="price-main">€${bp.price_eur.toFixed(2)}</span> <span class="${cls}">${txt}</span>`;
+    const pill = dealPillText(bp);
+    return `<span class="pack-size">${bp.pack_label}</span> <span class="price-was">€${bp.price_was_eur.toFixed(2)}</span> <span class="price-main">€${bp.price_eur.toFixed(2)}</span> <span class="${pill.cls}">${pill.txt}</span>`;
   }
   if (bp.upcoming_bonus) {
     return `<span class="pack-size">${bp.pack_label}</span> <span class="price-main">€${bp.price_eur.toFixed(2)}</span> <span class="pack-size">· €${bp.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(bp.upcoming_bonus.start_date)}</span>`;
@@ -180,17 +231,19 @@ function renderAisleBanner(vm) {
     return;
   }
   const priceTxt = `${vm.meta.fmt(pt.x)}${vm.meta.suffix}`;
+  const sm = getStoreMeta(pt.bp.store);
   const subEl = $("aisle-banner-sub");
 
   if (pt.inBand) {
-    $("aisle-banner-body").textContent = `${pt.b.display_name} (${priceTxt}, ${pt.y.toFixed(2)}★) is inside the best-value band.`;
+    $("aisle-banner-body").textContent = `${pt.b.display_name} (${priceTxt} at ${sm.shortLabel}, ${pt.y.toFixed(2)}★) is inside the best-value band.`;
     subEl.textContent = pt.inPriceWindow
       ? "Highlighted in the chart and table below."
       : "Outside your current price range. Widen the range to see it in the table.";
   } else {
     const better = findBetterAlternative(pt, vm);
-    $("aisle-banner-body").textContent = `${pt.b.display_name} (${priceTxt}, ${pt.y.toFixed(2)}★) sits ${pt.gap.toFixed(2)}★ below the best at this price (${pt.top.toFixed(2)}★).`;
+    $("aisle-banner-body").textContent = `${pt.b.display_name} (${priceTxt} at ${sm.shortLabel}, ${pt.y.toFixed(2)}★) sits ${pt.gap.toFixed(2)}★ below the best at this price (${pt.top.toFixed(2)}★).`;
     if (better) {
+      const bsm = getStoreMeta(better.bp.store);
       subEl.innerHTML = "";
       subEl.append(document.createTextNode("In the band instead: "));
       const btn = document.createElement("button");
@@ -198,7 +251,7 @@ function renderAisleBanner(vm) {
       btn.className = "inline-link-btn";
       btn.textContent = better.b.display_name;
       btn.addEventListener("click", () => openDrawer(better.b, vm));
-      subEl.append(btn, document.createTextNode(` (${vm.meta.fmt(better.x)}${vm.meta.suffix}, ${better.y.toFixed(2)}★).`));
+      subEl.append(btn, document.createTextNode(` (${vm.meta.fmt(better.x)}${vm.meta.suffix} at ${bsm.shortLabel}, ${better.y.toFixed(2)}★).`));
     } else {
       subEl.textContent = "Pinned with a dashed ring on the chart.";
     }
@@ -227,7 +280,7 @@ function renderTableAndMobile(vm) {
     mlist.hidden = true;
     empty.hidden = false;
     $("empty-msg").textContent = state.offerOnly
-      ? "No best-value beers in this price range are on Bonus today."
+      ? "No best-value beers in this price range are on offer today."
       : "No best-value beers sit in this price range.";
     return;
   }
@@ -237,7 +290,9 @@ function renderTableAndMobile(vm) {
   empty.hidden = true;
 
   for (const p of vm.tableRows) {
-    const { b, bp } = p;
+    const { b, bp, storeCount } = p;
+    const sm = getStoreMeta(bp.store);
+    const moreStores = storeCount > 1 ? `<div class="store-more">+${storeCount - 1} more</div>` : "";
     const hlClass = state.selectedBid === b.bid ? " is-selected" : state.hoveredBid === b.bid ? " is-highlighted" : "";
 
     const tr = document.createElement("tr");
@@ -246,14 +301,17 @@ function renderTableAndMobile(vm) {
     tr.innerHTML = `
       <td>
         <div class="beer-id">
-          <img class="bottle-img" src="${b.image_url || ""}" alt="${b.display_name}" onerror="this.style.display='none'" />
+          <img class="bottle-img" src="${b.image_url || ""}" alt="${b.display_name}" onerror="this.style.visibility='hidden'" />
           <div style="min-width:0;">
             <div class="beer-name">${b.display_name}</div>
-            <div class="beer-sub">${b.style}</div>
+            <div class="beer-sub">${b.style} · ${b.abv.toFixed(1)}%</div>
           </div>
         </div>
       </td>
-      <td class="num cell-abv">${b.abv.toFixed(1)}%</td>
+      <td>
+        <div class="store-cell"><span class="store-dot" style="background:${sm.color}"></span><span>${sm.shortLabel}</span></div>
+        ${moreStores}
+      </td>
       <td class="num">
         <div class="rating-main">${b.rating.toFixed(2)}<span class="rating-star">★</span></div>
         <div class="rating-sub">${formatReviews(b.ratings_count)}</div>
@@ -261,7 +319,7 @@ function renderTableAndMobile(vm) {
       <td class="num"><div class="metric-main">${vm.meta.fmt(p.x)}${vm.meta.suffix}</div></td>
       <td class="num">${packBlockHtml(bp)}</td>
       <td class="num">
-        <a class="buy-link" href="${bp.ah_url || "#"}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
+        <a class="buy-link" href="${bp.url || "#"}" target="_blank" rel="noopener noreferrer">Open ${sm.shortLabel} ↗</a>
       </td>
     `;
     tr.querySelector(".buy-link").addEventListener("click", (e) => e.stopPropagation());
@@ -274,10 +332,10 @@ function renderTableAndMobile(vm) {
     mr.className = `m-row${hlClass}`;
     mr.dataset.bid = String(b.bid);
     mr.innerHTML = `
-      <img class="bottle-img" src="${b.image_url || ""}" alt="${b.display_name}" onerror="this.style.display='none'" />
+      <img class="bottle-img" src="${b.image_url || ""}" alt="${b.display_name}" onerror="this.style.visibility='hidden'" />
       <div style="min-width:0;">
         <div class="beer-name">${b.display_name}</div>
-        <div class="beer-sub">${b.style} · ${b.abv.toFixed(1)}%</div>
+        <div class="beer-sub">${b.style} · ${b.abv.toFixed(1)}% · <span class="m-store"><span class="store-dot" style="background:${sm.color}"></span>${sm.shortLabel}${storeCount > 1 ? ` +${storeCount - 1}` : ""}</span></div>
       </div>
       <div class="m-right">
         <div class="rating-main">${b.rating.toFixed(2)}<span class="rating-star">★</span></div>
@@ -285,7 +343,7 @@ function renderTableAndMobile(vm) {
       </div>
       <div class="m-foot">
         <div class="m-price-wrap">${mobilePackHtml(bp)}</div>
-        <a class="buy-link" href="${bp.ah_url || "#"}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
+        <a class="buy-link" href="${bp.url || "#"}" target="_blank" rel="noopener noreferrer">${sm.shortLabel} ↗</a>
       </div>
     `;
     mr.querySelector(".buy-link").addEventListener("click", (e) => e.stopPropagation());
@@ -298,10 +356,12 @@ function openDrawer(b, vm) {
   state.selectedBid = b.bid;
   const pt = vm.points.find((x) => x.b.bid === b.bid);
   const metricKey = vm.ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
-  const sortedPacks = (pt ? pt.resolvedPacks : b.packs.map((pk) => resolvePackPricing(pk, b.abv)))
+  const sortedPacks = b.packs
+    .map((pk) => resolvePackPricing(pk, b.abv))
     .filter((pk) => pk[metricKey] != null)
     .sort((a, c) => a[metricKey] - c[metricKey] || a.price_eur - c.price_eur);
-  const best = sortedPacks[0] || b.packs[0];
+  const best = sortedPacks[0] || resolvePackPricing(b.packs[0], b.abv);
+  const bestStore = getStoreMeta(best.store);
 
   $("drawer-img").src = b.image_url || "";
   $("drawer-img").alt = b.display_name;
@@ -311,7 +371,7 @@ function openDrawer(b, vm) {
   const kvRows = [
     ["Untappd", `${b.rating.toFixed(2)}★ (${formatReviews(b.ratings_count)})`],
     ["ABV", `${b.abv.toFixed(1)}%${b.ibu ? ` · ${b.ibu} IBU` : ""}`],
-    [vm.meta.title, `${vm.meta.fmt(best[metricKey])}${vm.meta.suffix} (best pack)`],
+    [vm.meta.title, `${vm.meta.fmt(best[metricKey])}${vm.meta.suffix} (${bestStore.shortLabel})`],
     ["Value band", pt ? (pt.inBand ? "Inside best-value band" : `${pt.gap.toFixed(2)}★ below frontier`) : "—"],
   ];
   $("drawer-kv").innerHTML = kvRows
@@ -322,6 +382,7 @@ function openDrawer(b, vm) {
   const baseVal = best[metricKey] || 1;
   $("drawer-packs").innerHTML = sortedPacks
     .map((pk, idx) => {
+      const sm = getStoreMeta(pk.store);
       const diff = idx > 0 ? Math.round((pk[metricKey] / baseVal - 1) * 100) : 0;
       const note = pk.price_was_eur
         ? ` (was €${pk.price_was_eur.toFixed(2)})`
@@ -331,16 +392,17 @@ function openDrawer(b, vm) {
             ? ` (${pk.multibuy.discount_desc})`
             : "";
       return `<tr class="${idx === 0 ? "is-best" : ""}">
-        <td><a class="buy-link" href="${pk.ah_url || "#"}" target="_blank" rel="noopener noreferrer">${pk.pack_label}</a>${diff >= 5 ? ` <span class="pack-diff">+${diff}%</span>` : ""}</td>
+        <td><span class="store-dot" style="background:${sm.color};margin-right:5px;vertical-align:middle;"></span><a class="buy-link" href="${pk.url || "#"}" target="_blank" rel="noopener noreferrer">${sm.shortLabel} · ${pk.pack_label}</a>${diff >= 5 ? ` <span class="pack-diff">+${diff}%</span>` : ""}</td>
         <td class="num">€${pk.price_eur.toFixed(2)}${note}</td>
         <td class="num">${vm.meta.fmt(pk[metricKey])}${vm.meta.suffix}</td>
       </tr>`;
     })
     .join("");
 
-  const ahLink = $("drawer-ah-link");
-  ahLink.href = best.ah_url || "#";
-  ahLink.hidden = !best.ah_url;
+  const buyLink = $("drawer-ah-link");
+  buyLink.href = best.url || "#";
+  buyLink.textContent = `Open on ${bestStore.label} ↗`;
+  buyLink.hidden = !best.url;
 
   const utLink = $("drawer-ut-link");
   utLink.href = b.untappd_url || "#";
@@ -385,6 +447,7 @@ function render({ rebuildChart = true } = {}) {
   if (rebuildChart) {
     renderTypeNav(vm);
     renderStyleChips(vm);
+    renderStoreChips(vm);
   }
   renderPresetsAndInputs(vm);
 
@@ -490,6 +553,7 @@ function wireEvents() {
     const meta = getAxisMeta(ax);
     for (const b of hits) {
       const bp = b.packs[0];
+      const sm = getStoreMeta(bp?.store || "ah");
       const useAx = b.tab === "na" ? "eur_per_litre" : ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
       const suf = b.tab === "na" ? "/L" : meta.suffix;
       const val = bp?.[useAx];
@@ -499,7 +563,7 @@ function wireEvents() {
       btn.innerHTML = `
         <div>
           <div class="search-item-title">${b.display_name}</div>
-          <div class="search-item-sub">${b.style} · ${b.abv.toFixed(1)}%</div>
+          <div class="search-item-sub">${b.style} · ${b.abv.toFixed(1)}% · ${sm.shortLabel}</div>
         </div>
         <div class="search-item-right">
           <div>${val != null ? `€${val.toFixed(2)}${suf}` : "—"}</div>
@@ -511,6 +575,7 @@ function wireEvents() {
         input.value = b.display_name;
         state.tab = b.tab;
         state.styleFilter = "all";
+        state.stores = new Set(ALL_STORE_IDS);
         state.pinnedBid = b.bid;
         const nm = getAxisMeta(state.tab === "na" ? "ppl" : state.axis);
         state.minPrice = nm.minDom;

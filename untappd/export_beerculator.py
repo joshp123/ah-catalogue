@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Export joined AH x Untappd beers to atomic static JSON for sites/beerculator/.
+"""Export multi-store Dutch beer catalogue x Untappd into atomic static JSON.
 
-Reads ah.sqlite (or --ah-json) and untappd.sqlite (read-only), groups pack
-variants by canonical Untappd beer ID, applies active-today Europe/Amsterdam
-bonus pricing, classifies Untappd styles into human beer buckets, and writes:
-  - beers.json   : beer catalogue consumed by sites/beerculator/
-  - summary.json : coverage counts by tab, style group, and active promos
+Reads:
+  - ah.sqlite (or --ah-json)       : Albert Heijn beer/cider catalogue
+  - beer_stores.sqlite (optional)  : Dirk, Jumbo, Picnic, Lidl, Aldi, HANOS,
+                                     Drankdozijn, BeerRepublic
+  - untappd.sqlite (read-only)     : Untappd beers + AH/store verified matches
+
+Groups all in-stock, priced, volume-known packs by canonical Untappd beer ID,
+applies active-today Europe/Amsterdam bonus pricing, classifies Untappd styles
+into human beer buckets, and atomically writes:
+  - beers.json   : multi-store beer catalogue consumed by sites/beerculator/
+  - summary.json : coverage counts by store, tab, style group, and promos
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from untappd_sync import DEFAULT_AH_DB, DEFAULT_UNTAPPD_DB, load_ah_beers
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "sites" / "beerculator" / "data"
+DEFAULT_STORES_DB = Path.home() / "grocery-catalogue" / "beer_stores.sqlite"
 
 
 def utcnow() -> str:
@@ -69,7 +76,7 @@ def format_pack_label(pc: int, uml: int | None, raw_size: str | None) -> str:
     if pc > 1 and uml:
         return f"{pc} × {uml} ml"
     if uml:
-        return f"{uml} ml"
+        return f"{uml} ml" if uml < 2000 else f"{uml / 1000:.1f} L"
     return raw_size or ""
 
 
@@ -109,10 +116,12 @@ def clean_display_name(beer_name: str, brewery_name: str) -> str:
         "texels", "skuumkoppe", "ijwit", "jopen", "lowlander", "uiltje", "frontaal",
         "vandestreek", "alfa", "brand ", "gulpener", "de klok", "8.6", "lander bräu",
         "st. pierre", "grisette", "lindemans", "hoegaarden", "erdinger", "paulaner",
+        "franziskaner", "schultenbräu", "kordaat", "ayinger", "benediktiner", "weihenstephan",
+        "st.bernardus", "westvleteren", "cantillon", "3 fonteinen", "tilquin",
     ]
     if any(c in bn_l for c in brand_cues) or (short_br and short_br.lower().split()[0] in bn_l):
         return bn
-    if short_br:
+    if short_br and short_br.lower() not in ("aldi nederland", "lidl nederland", "spaten-franziskaner-löwenbräu-gruppe"):
         return f"{short_br} {bn}"
     return bn
 
@@ -124,12 +133,12 @@ def classify_beer(
     is_na: bool,
     packs: list[dict[str, Any]],
 ) -> tuple[str | None, str | None]:
-    """Map ~35 raw Untappd type_name strings into 9 Beer buckets or 5 0.0 buckets."""
+    """Map raw Untappd type_name strings into 9 Beer buckets or 5 0.0 buckets."""
     st = (style or "").strip()
     stl = st.lower()
     nm = display_name.lower()
 
-    if st in ("Non-Alcoholic - Malta", "Non-Alcoholic - Energy Drink"):
+    if st in ("Non-Alcoholic - Malta", "Non-Alcoholic - Energy Drink", "Root Beer", "Mead - Other"):
         return None, None
     if not any((p.get("volume_l") or 0) > 0 for p in packs):
         return None, None
@@ -153,11 +162,11 @@ def classify_beer(
             or "radler" in nm
         ):
             return "na", "radler_fruit"
-        if any(stl.startswith(p) for p in ("ipa", "pale ale", "lager - ipl")):
+        if any(stl.startswith(p) for p in ("ipa", "pale ale", "lager - ipl", "non-alcoholic - ipa", "non-alcoholic - pale ale")):
             return "na", "ipa"
-        if stl.startswith("wheat beer") and not stl.startswith("wheat beer - other"):
+        if (stl.startswith("wheat beer") or stl.startswith("non-alcoholic - wheat")) and not stl.startswith("wheat beer - other"):
             return "na", "wit_weizen"
-        if any(stl.startswith(p) for p in ("pilsner", "lager", "kellerbier")) and "strong" not in stl:
+        if any(stl.startswith(p) for p in ("pilsner", "lager", "kellerbier", "non-alcoholic - lager", "non-alcoholic - pilsner")) and "strong" not in stl:
             return "na", "pils_lager"
         return "na", "blond_dark"
 
@@ -170,6 +179,7 @@ def classify_beer(
                 "fruit beer",
                 "lambic",
                 "sour",
+                "wild ale",
                 "lager - fruited",
                 "wheat beer - fruited",
                 "pumpkin",
@@ -180,9 +190,9 @@ def classify_beer(
         or "desperados" in nm
     ):
         return "beer", "fruit_radler_cider"
-    if any(stl.startswith(p) for p in ("ipa", "pale ale - american", "pale ale - other", "lager - ipl")):
+    if any(stl.startswith(p) for p in ("ipa", "pale ale - american", "pale ale - new england", "pale ale - english", "pale ale - other", "lager - ipl")):
         return "beer", "ipa"
-    if any(stl.startswith(p) for p in ("bock", "stout", "porter")):
+    if any(stl.startswith(p) for p in ("bock", "stout", "porter", "black & tan", "schwarzbier")):
         return "beer", "bock_stout"
     if any(
         stl.startswith(p)
@@ -190,9 +200,12 @@ def classify_beer(
             "belgian dubbel",
             "belgian quadrupel",
             "belgian strong dark ale",
-            "brown ale - belgian",
+            "brown ale",
             "barleywine",
             "winter ale",
+            "old / stock ale",
+            "scotch ale",
+            "strong ale",
         )
     ):
         return "beer", "dubbel_quad"
@@ -208,6 +221,11 @@ def classify_beer(
             "pale ale - belgian",
             "farmhouse ale",
             "wheat beer - other",
+            "red ale",
+            "bitter",
+            "kölsch",
+            "altbier",
+            "cream ale",
         )
     ):
         return ("beer", "tripel_strong") if abv >= 7.5 else ("beer", "blond")
@@ -226,33 +244,42 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def export_catalogue(
-    skus: list[dict[str, Any]],
+    ah_skus: list[dict[str, Any]],
     untappd_db: Path,
     out_dir: Path,
+    stores_db: Path | None = None,
     min_ratings: int = 50,
 ) -> dict[str, Any]:
     today_nl = amsterdam_today()
-    conn = sqlite3.connect(f"file:{untappd_db}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    matches = {int(r["ah_sku"]): dict(r) for r in conn.execute("SELECT * FROM ah_untappd_matches")}
-    ubeers = {int(r["bid"]): dict(r) for r in conn.execute("SELECT * FROM untappd_beers")}
-    conn.close()
+    uconn = sqlite3.connect(f"file:{untappd_db}?mode=ro", uri=True)
+    uconn.row_factory = sqlite3.Row
+    ah_matches = {int(r["ah_sku"]): dict(r) for r in uconn.execute("SELECT * FROM ah_untappd_matches")}
+    ubeers = {int(r["bid"]): dict(r) for r in uconn.execute("SELECT * FROM untappd_beers")}
+    store_matches: dict[tuple[str, str], dict[str, Any]] = {}
+    has_sm = uconn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_untappd_matches'"
+    ).fetchone()
+    if has_sm:
+        for r in uconn.execute("SELECT * FROM store_untappd_matches WHERE match_status='matched' AND bid IS NOT NULL"):
+            store_matches[(str(r["store"]), str(r["sku"]))] = dict(r)
+    uconn.close()
 
     by_bid: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    unmatched = 0
-    stats = {"today_bonus": 0, "upcoming_monday": 0, "online_only": 0, "multibuy": 0}
+    store_sku_stats: dict[str, Counter[str]] = defaultdict(Counter)
+    promo_stats = Counter()
 
-    for s in skus:
-        m = matches.get(int(s["sku"]))
+    # 1. Albert Heijn packs
+    for s in ah_skus:
+        store_sku_stats["ah"]["total"] += 1
+        m = ah_matches.get(int(s["sku"]))
         if not m or m["match_status"] != "matched" or not m["bid"]:
-            unmatched += 1
+            store_sku_stats["ah"]["unmatched"] += 1
             continue
         bid = int(m["bid"])
         ub = ubeers.get(bid)
         if not ub:
-            unmatched += 1
+            store_sku_stats["ah"]["unmatched"] += 1
             continue
-
         vol_l = float(s.get("volume_l") or 0)
         if vol_l <= 0:
             continue
@@ -285,7 +312,7 @@ def export_catalogue(
         multibuy_info = None
 
         if is_future:
-            stats["upcoming_monday"] += 1
+            promo_stats["upcoming_bonus"] += 1
             next_p = multibuy_eff_eur or promo_single_eur
             if next_p and next_p < regular_eur:
                 upcoming_bonus = {
@@ -298,7 +325,7 @@ def export_catalogue(
                 }
         elif is_active_window and promo_elig != "NO_SAVING":
             if is_multibuy and multibuy_eff_eur:
-                stats["multibuy"] += 1
+                promo_stats["multibuy"] += 1
                 open_eur = regular_eur
                 multibuy_info = {
                     "effective_eur": multibuy_eff_eur,
@@ -311,25 +338,19 @@ def export_catalogue(
                 was_eur = regular_eur
                 is_bonus_today = True
                 is_online_offer = is_online_only
-                stats["today_bonus"] += 1
-                if is_online_only:
-                    stats["online_only"] += 1
+                promo_stats["today_offer"] += 1
 
         abv = float(ub["beer_abv"] or 0)
         units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
         eur_per_unit = round(open_eur / units, 3) if units > 0 else None
         eur_per_litre = round(open_eur / vol_l, 2)
-        if multibuy_info:
-            multibuy_info["eur_per_litre"] = round(multibuy_info["effective_eur"] / vol_l, 2)
-            multibuy_info["eur_per_unit"] = round(multibuy_info["effective_eur"] / units, 3) if units > 0 else None
-        if upcoming_bonus:
-            upcoming_bonus["eur_per_litre"] = round(upcoming_bonus["price_eur"] / vol_l, 2)
-            upcoming_bonus["eur_per_unit"] = round(upcoming_bonus["price_eur"] / units, 3) if units > 0 else None
-
         pc, uml = infer_pack_dims(s)
+        store_sku_stats["ah"]["matched"] += 1
+
         by_bid[bid].append(
             {
-                "sku": int(s["sku"]),
+                "store": "ah",
+                "sku": str(s["sku"]),
                 "pack_label": format_pack_label(pc, uml, s.get("size")),
                 "pack_count": pc,
                 "unit_ml": uml,
@@ -346,15 +367,111 @@ def export_catalogue(
                 "upcoming_bonus": upcoming_bonus,
                 "eur_per_litre": eur_per_litre,
                 "eur_per_unit": eur_per_unit,
-                "ah_url": f"https://www.ah.nl{s['web_path']}" if s.get("web_path") else None,
+                "url": f"https://www.ah.nl{s['web_path']}" if s.get("web_path") else None,
                 "image_url": s.get("image_url"),
+                "_is_na_hint": bool(s.get("is_alc_free_hint")),
             }
         )
 
-    sku_by_id = {int(s["sku"]): s for s in skus}
+    # 2. Multi-store packs (Dirk, Jumbo, Picnic, Lidl, Aldi, HANOS, Drankdozijn, BeerRepublic)
+    if stores_db and stores_db.exists():
+        sconn = sqlite3.connect(f"file:{stores_db}?mode=ro", uri=True)
+        sconn.row_factory = sqlite3.Row
+        srows = sconn.execute(
+            "SELECT * FROM beer_store_products WHERE active = 1 AND in_stock = 1 ORDER BY store, sku"
+        ).fetchall()
+        sconn.close()
+
+        for r in srows:
+            st = str(r["store"])
+            sku = str(r["sku"])
+            store_sku_stats[st]["total"] += 1
+            m = store_matches.get((st, sku))
+            if not m or not m["bid"]:
+                store_sku_stats[st]["unmatched"] += 1
+                continue
+            bid = int(m["bid"])
+            ub = ubeers.get(bid)
+            if not ub:
+                store_sku_stats[st]["unmatched"] += 1
+                continue
+            vol_l = float(r["volume_l"] or 0)
+            if vol_l <= 0:
+                store_sku_stats[st]["no_volume"] += 1
+                continue
+
+            open_eur = round(float(r["price_eur"]), 2)
+            regular_eur = round(float(r["regular_price_eur"]), 2)
+            was_eur = round(float(r["price_was_eur"]), 2) if r["price_was_eur"] else None
+            is_offer = bool(r["is_offer"]) and bool(was_eur and was_eur > open_eur)
+            if is_offer:
+                promo_stats["today_offer"] += 1
+
+            multibuy_info = None
+            if r["is_multibuy"] and r["multibuy_desc"]:
+                promo_stats["multibuy"] += 1
+                multibuy_info = {
+                    "effective_eur": round(float(r["multibuy_effective_unit_eur"]), 2) if r["multibuy_effective_unit_eur"] else None,
+                    "min_qty": int(r["min_qualifying_qty"] or 2),
+                    "discount_desc": r["multibuy_desc"],
+                    "online_only": bool(r["is_online_only"]),
+                }
+
+            upcoming_bonus = None
+            if r["upcoming_bonus_json"]:
+                try:
+                    up = json.loads(r["upcoming_bonus_json"])
+                    if up and up.get("price_eur") and up.get("start_date") and up["start_date"] > today_nl:
+                        promo_stats["upcoming_bonus"] += 1
+                        upcoming_bonus = {
+                            "price_eur": round(float(up["price_eur"]), 2),
+                            "start_date": up["start_date"],
+                            "end_date": up.get("end_date"),
+                            "discount_desc": up.get("discount_desc"),
+                            "min_qty": int(up.get("min_qualifying_qty") or 1),
+                            "online_only": bool(r["is_online_only"]),
+                        }
+                except Exception:
+                    pass
+
+            abv = float(ub["beer_abv"] or 0)
+            units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
+            eur_per_unit = round(open_eur / units, 3) if units > 0 else None
+            eur_per_litre = round(open_eur / vol_l, 2)
+            pc = int(r["pack_count"] or 1)
+            uml = int(r["unit_ml"]) if r["unit_ml"] else None
+            store_sku_stats[st]["matched"] += 1
+
+            by_bid[bid].append(
+                {
+                    "store": st,
+                    "sku": sku,
+                    "pack_label": format_pack_label(pc, uml, r["size"]),
+                    "pack_count": pc,
+                    "unit_ml": uml,
+                    "pack_bucket": pack_bucket(pc, vol_l),
+                    "volume_l": vol_l,
+                    "price_eur": open_eur,
+                    "regular_price_eur": regular_eur,
+                    "price_was_eur": was_eur,
+                    "is_bonus": is_offer,
+                    "is_online_only": bool(r["is_online_only"]),
+                    "bonus_start_date": r["bonus_start_date"],
+                    "bonus_end_date": r["bonus_end_date"],
+                    "multibuy": multibuy_info,
+                    "upcoming_bonus": upcoming_bonus,
+                    "eur_per_litre": eur_per_litre,
+                    "eur_per_unit": eur_per_unit,
+                    "url": r["product_url"],
+                    "image_url": r["image_url"],
+                    "_is_na_hint": bool(r["is_alcohol_free"]),
+                }
+            )
+
     beers: list[dict[str, Any]] = []
     tab_counts: Counter[str] = Counter()
     style_counts: Counter[str] = Counter()
+    store_beer_counts: Counter[str] = Counter()
 
     for bid, packs in by_bid.items():
         ub = ubeers[bid]
@@ -363,18 +480,34 @@ def export_catalogue(
         if not rating or ratings_count < min_ratings:
             continue
 
-        packs.sort(key=lambda p: (p["eur_per_litre"], p["price_eur"]))
-        best = packs[0]
-        rep_sku = sku_by_id[best["sku"]]
+        packs.sort(key=lambda p: (p["eur_per_litre"], p["price_eur"], p["store"]))
         abv = round(float(ub["beer_abv"] or 0), 1)
-        is_na = bool(ub["is_non_alcoholic"]) or abv <= 0.55 or bool(rep_sku.get("is_alc_free_hint"))
+        is_na = bool(ub["is_non_alcoholic"]) or abv <= 0.55 or all(p.get("_is_na_hint") for p in packs)
         display_name = clean_display_name(ub["beer_name"], ub["brewery_name"] or "")
         tab, style_group = classify_beer(ub.get("type_name"), display_name, abv, is_na, packs)
         if not tab or not style_group:
             continue
 
+        # Prefer crisp cross-origin-friendly bottle/can image (skip img.drankdozijn.nl which sets CORP: same-origin)
+        img = next((p["image_url"] for p in packs if p.get("image_url") and p["store"] == "ah"), None)
+        if not img:
+            img = next((p["image_url"] for p in packs if p.get("image_url") and p["store"] != "drankdozijn"), None)
+        if not img:
+            img = ub.get("beer_label_hd") or ub.get("beer_label")
+
+        stores_present = sorted({p["store"] for p in packs})
+        for st in stores_present:
+            store_beer_counts[st] += 1
         tab_counts[tab] += 1
         style_counts[f"{tab}:{style_group}"] += 1
+
+        clean_packs = []
+        for p in packs:
+            cp = {k: v for k, v in p.items() if k not in ("image_url", "_is_na_hint")}
+            # Keep ah_url alias for backward compatibility while emitting canonical url
+            if p["store"] == "ah":
+                cp["ah_url"] = p["url"]
+            clean_packs.append(cp)
 
         beers.append(
             {
@@ -390,11 +523,9 @@ def export_catalogue(
                 "rating": rating,
                 "ratings_count": ratings_count,
                 "untappd_url": f"https://untappd.com/b/{ub['beer_slug']}/{bid}" if ub.get("beer_slug") else None,
-                "image_url": best.get("image_url"),
-                "packs": [
-                    {k: v for k, v in p.items() if k != "image_url"}
-                    for p in packs
-                ],
+                "image_url": img,
+                "stores": stores_present,
+                "packs": clean_packs,
             }
         )
 
@@ -404,13 +535,12 @@ def export_catalogue(
     summary = {
         "generated_at": generated_at,
         "today_nl": today_nl,
-        "total_ah_skus": len(skus),
-        "matched_skus": len(skus) - unmatched,
-        "unmatched_skus": unmatched,
         "published_beers": len(beers),
         "tabs": dict(tab_counts),
+        "stores_unique_beers": dict(sorted(store_beer_counts.items())),
+        "stores_sku_coverage": {st: dict(c) for st, c in sorted(store_sku_stats.items())},
         "styles": dict(sorted(style_counts.items())),
-        "promos": stats,
+        "promos": dict(promo_stats),
     }
     payload = {
         "generated_at": generated_at,
@@ -426,13 +556,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ah-db", type=Path, default=DEFAULT_AH_DB)
     ap.add_argument("--ah-json", type=Path, default=None, help="Optional pre-extracted ah_beers.json")
+    ap.add_argument("--stores-db", type=Path, default=DEFAULT_STORES_DB, help="Path to beer_stores.sqlite")
     ap.add_argument("--untappd-db", type=Path, default=DEFAULT_UNTAPPD_DB)
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     ap.add_argument("--min-ratings", type=int, default=50)
     args = ap.parse_args()
 
-    skus = json.loads(args.ah_json.read_text(encoding="utf-8"))["skus"] if args.ah_json else load_ah_beers(args.ah_db)
-    summary = export_catalogue(skus, args.untappd_db, args.out_dir, min_ratings=args.min_ratings)
+    ah_skus = json.loads(args.ah_json.read_text(encoding="utf-8"))["skus"] if args.ah_json else load_ah_beers(args.ah_db)
+    summary = export_catalogue(
+        ah_skus,
+        args.untappd_db,
+        args.out_dir,
+        stores_db=args.stores_db if args.stores_db and args.stores_db.exists() else None,
+        min_ratings=args.min_ratings,
+    )
     print(json.dumps(summary, indent=2))
 
 
