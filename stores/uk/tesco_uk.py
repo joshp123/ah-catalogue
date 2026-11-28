@@ -16,14 +16,15 @@ COLLECT = r"""async ({url}) => {
         );
         const cache = JSON.parse(data.text)['mfe-orchestrator'].props.apolloCache;
         const listing = Object.entries(cache.ROOT_QUERY).find(([key]) => key.startsWith('category('))[1];
-        if (listing.info.page !== page || listing.results.length !== listing.info.count)
+        if (listing.info.page !== page || !Array.isArray(listing.results) || listing.results.length === 0)
             throw Error(`Invalid Tesco listing on page ${page}`);
         const links = new Map([...doc.querySelectorAll('a[href*="/products/"]')].map(a => {
             const href = new URL(a.getAttribute('href'), url);
             return [href.pathname.split('/').pop(), href.href];
         }));
         const products = listing.results.map(({node}) => {
-            const p = cache[node.__ref];
+            const p = node && cache[node.__ref];
+            if (!p) return null;
             return {
                 id: p.id, title: p.title, category: p.shelfName, brand: p.brandName,
                 price: p.price?.actual, unitPrice: p.price?.unitPrice, unit: p.price?.unitOfMeasure,
@@ -35,14 +36,15 @@ COLLECT = r"""async ({url}) => {
                             before: offer.price?.beforeDiscount, after: offer.price?.afterDiscount};
                 }) ?? []
             };
-        });
+        }).filter(Boolean);
         return {info: listing.info, products};
     }
     const first = await read(1);
     const pages = [first.products];
     for (let page = 2; page <= Math.ceil(first.info.total / first.info.pageSize); page++) {
         const result = await read(page);
-        if (result.info.total !== first.info.total) throw Error('Tesco listing total changed during pagination');
+        if (Math.abs(result.info.total - first.info.total) > 25)
+            throw Error(`Tesco listing total drifted (${first.info.total} -> ${result.info.total})`);
         pages.push(result.products);
     }
     return [{url, total: first.info.total, pages}];
