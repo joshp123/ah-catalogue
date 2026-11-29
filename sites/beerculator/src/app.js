@@ -203,7 +203,7 @@ function syncScrim() {
     !$("cluster-sheet-panel").hidden ||
     (isMobileViewport() && (!$("style-dropdown-panel").hidden || !$("store-dropdown-panel").hidden));
   $("sheet-scrim").hidden = !anySheet;
-  document.body.classList.toggle("modal-open", anySheet || state.mobileSearchOpen);
+  document.body.classList.toggle("is-sheet-open", anySheet || state.mobileSearchOpen);
 }
 
 function setDropdownOpen(which, open) {
@@ -234,7 +234,7 @@ function closeAllOverlays({ restoreFocus = false } = {}) {
   if (!$("detail-drawer").hidden) {
     $("detail-drawer").hidden = true;
     state.selectedBid = null;
-    if (lastVm) chart?.updateWindow(state, lastVm);
+    if (lastVm) chart?.updateVisuals(state, lastVm);
   }
   cancelInlineHandleEdit();
   syncScrim();
@@ -1120,7 +1120,7 @@ function openDrawer(b, vm) {
 
   $("detail-drawer").hidden = false;
   syncScrim();
-  chart?.updateWindow(state, vm);
+  chart?.updateVisuals(state, vm);
 }
 
 /* ============================================================
@@ -1216,7 +1216,7 @@ function render({ rebuildChart = true } = {}) {
   defEl.hidden = !vm.meta.definition;
 
   if (rebuildChart) chart.renderFull(vm, state);
-  else chart.updateWindow(state, vm);
+  else chart.updateVisuals(state, vm);
 
   renderTableAndMobile(vm);
 }
