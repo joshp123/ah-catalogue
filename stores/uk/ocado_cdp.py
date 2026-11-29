@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -34,6 +35,28 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Kill the whole xvfb-run tree; terminating the wrapper alone leaves Chrome running."""
+
+    def signal_group(number: int) -> bool:
+        try:
+            os.killpg(process.pid, number)
+            return True
+        except ProcessLookupError:
+            return False
+
+    signal_group(signal.SIGTERM)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    deadline = time.time() + 10
+    while signal_group(0) and time.time() < deadline:
+        time.sleep(0.25)
+    if signal_group(0):
+        signal_group(signal.SIGKILL)
 
 
 class DevTools:
@@ -142,15 +165,12 @@ def main() -> None:
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            start_new_session=True,
         )
         capture = asyncio.run(collect(port))
     finally:
         if process is not None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop(process)
         shutil.rmtree(profile, ignore_errors=True)
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as file:

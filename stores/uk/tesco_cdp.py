@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -31,6 +32,28 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Kill the whole xvfb-run tree; terminating the wrapper alone leaves Chrome running."""
+
+    def signal_group(number: int) -> bool:
+        try:
+            os.killpg(process.pid, number)
+            return True
+        except ProcessLookupError:
+            return False
+
+    signal_group(signal.SIGTERM)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    deadline = time.time() + 10
+    while signal_group(0) and time.time() < deadline:
+        time.sleep(0.25)
+    if signal_group(0):
+        signal_group(signal.SIGKILL)
 
 
 async def eval_collect(ws_url: str, url: str) -> list:
@@ -86,7 +109,7 @@ def main() -> None:
             f"--remote-debugging-port={port}",
             tesco_uk.URL,
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
         ws_url = None
         deadline = time.time() + 30
@@ -108,11 +131,7 @@ def main() -> None:
         sources = asyncio.run(eval_collect(ws_url, tesco_uk.URL))
     finally:
         if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            stop(proc)
         shutil.rmtree(prof, ignore_errors=True)
 
     tesco_py = Path(__file__).resolve().parent / "tesco_uk.py"

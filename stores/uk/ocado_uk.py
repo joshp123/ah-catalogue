@@ -77,21 +77,33 @@ async rows => {
     const result = {};
     let cursor = 0;
     let blocked;
+    let failures = 0;
+    const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
     const worker = async () => {
         while (!blocked && cursor < rows.length) {
             const {sku, url} = rows[cursor++];
             try {
-                const response = await fetch(url);
-                const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-                if ([403, 429, 503].includes(response.status) || response.headers.get('x-amzn-waf-action') ||
-                    /verify that you.re not a robot|verify you are human/i.test(doc.body.textContent)) {
-                    blocked = 'HTTP ' + response.status + ' ' + doc.title;
-                    break;
+                let response, doc;
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    response = await fetch(url);
+                    doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    const challenge = response.headers.get('x-amzn-waf-action') ||
+                        /verify that you.re not a robot|verify you are human/i.test(doc.body.textContent);
+                    if (challenge) {
+                        blocked = 'HTTP ' + response.status + ' ' + doc.title;
+                        break;
+                    }
+                    if (![429, 503].includes(response.status)) break;
+                    await pause(1500 * (attempt + 1));
                 }
+                if (blocked) break;
                 if (!response.ok) {
+                    // Edge rate limits hit single product pages; only a run of them means a real block.
                     result[sku] = {error: response.status};
+                    if (++failures > 25) blocked = 'HTTP ' + response.status + ' on ' + url;
                     continue;
                 }
+                failures = 0;
                 const fields = Object.fromEntries([...doc.querySelectorAll('main h2')].map(
                     heading => [heading.textContent.trim().toLowerCase(), heading.nextElementSibling?.textContent.trim()]));
                 const brewed = [fields.manufacturer, fields['manufacturer address'], fields['brand details']]
@@ -109,8 +121,9 @@ async rows => {
                 };
             } catch (error) {
                 result[sku] = {error: String(error)};
+                if (++failures > 25) blocked = String(error);
             }
-            await new Promise(resolve => setTimeout(resolve, 150));
+            await pause(200 + Math.random() * 150);
         }
     };
     await Promise.all(Array.from({length: 3}, worker));
