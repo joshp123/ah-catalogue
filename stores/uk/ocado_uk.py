@@ -89,13 +89,7 @@ async rows => {
                     break;
                 }
                 if (!response.ok) {
-                    const contents = (fields['other information'] || '').match(
-                    /Box Contents:\s*([\s\S]*?)(?:Storage:|Distributor:|Full Product Name:|$)/i)?.[1];
-                const sizes = [...(contents || '').matchAll(/\b(\d+(?:\.\d+)?\s*(?:ml|cl|l))\b/gi)]
-                    .map(match => match[1].replace(/\s/g, '').toLowerCase());
-                const size = sizes.length && sizes.every(entry => entry === sizes[0])
-                    ? sizes.length + ' x ' + sizes[0] : undefined;
-                result[sku] = {error: response.status};
+                    result[sku] = {error: response.status};
                     continue;
                 }
                 const fields = Object.fromEntries([...doc.querySelectorAll('main h2')].map(
@@ -114,12 +108,6 @@ async rows => {
                     brewer: brewed.match(/brewed by\s*:?\s*([^,.\n]+)/i)?.[1]?.trim(),
                 };
             } catch (error) {
-                const contents = (fields['other information'] || '').match(
-                    /Box Contents:\s*([\s\S]*?)(?:Storage:|Distributor:|Full Product Name:|$)/i)?.[1];
-                const sizes = [...(contents || '').matchAll(/\b(\d+(?:\.\d+)?\s*(?:ml|cl|l))\b/gi)]
-                    .map(match => match[1].replace(/\s/g, '').toLowerCase());
-                const size = sizes.length && sizes.every(entry => entry === sizes[0])
-                    ? sizes.length + ' x ' + sizes[0] : undefined;
                 result[sku] = {error: String(error)};
             }
             await new Promise(resolve => setTimeout(resolve, 150));
