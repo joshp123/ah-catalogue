@@ -1539,7 +1539,7 @@ async function init() {
       getPrice: (p) => p.x,
       getPriceWas: (p) => (p.xWas != null && p.xWas > p.x + 0.005 ? p.xWas : null),
       getRating: (p) => p.y,
-      getFrontierRating: (p) => p.top,
+      getFrontierRating: (f) => f.y,
       getOtherStores: (p) => p.otherStores,
       isNextWeekPreview: (p) => Boolean(p.bp.is_next_week_preview),
       getMultibuyDesc: (p) => p.bp.multibuy?.discount_desc || null,

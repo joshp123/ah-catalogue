@@ -376,7 +376,7 @@ export function createBandChart({
     const ratingDecimals = opts.ratingDecimals ?? 1;
     const getTitle = opts.getTitle || ((x) => x.title);
     const getRatingsCount = opts.getRatingsCount || ((x) => x.ratings_count);
-    const getFrontierRating = opts.getFrontierRating || ((x) => x.frontierRating ?? x.top);
+    const frontierVal = w.frontierRating ?? w.top ?? 0;
     const priceVal = opts.getPrice(w);
     const priceStr = w.is_non_standard_size
       ? `${opts.formatPrice(priceVal, currency, vm)}/750 ml (${opts.formatPrice(w.checkout_price_eur, currency, vm)} for ${w.size_badge})`
@@ -388,7 +388,7 @@ export function createBandChart({
         <span>${escapeHtml(priceStr)}</span>
         <span>${opts.getRating(w).toFixed(ratingDecimals)}★ (${escapeHtml(formatReviewsShort(getRatingsCount(w)))})</span>
       </div>
-      <div class="tt-meta">${w.gap.toFixed(ratingDecimals)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${getFrontierRating(w).toFixed(ratingDecimals)}★)</div>
+      <div class="tt-meta">${w.gap.toFixed(ratingDecimals)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${frontierVal.toFixed(ratingDecimals)}★)</div>
     `;
   }
 

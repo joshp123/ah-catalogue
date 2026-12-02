@@ -115,7 +115,8 @@
   margin-top: var(--space-1);
 }
 
-.axis-def[hidden] {
+.axis-def[hidden],
+.bonus-group[hidden] {
   display: none;
 }
 
