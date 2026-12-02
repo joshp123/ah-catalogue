@@ -11,6 +11,8 @@ DIST_ID="${ALBERTWINE_CF_ID:-}"
 
 export AWS_PAGER=""
 
+python3 "${SCRIPT_DIR}/../../scripts/check_tokens.py" --site albertwine
+
 aws s3 sync "${SCRIPT_DIR}/" "s3://${BUCKET}/" \
   --delete \
   --exclude "deploy.sh" \

@@ -322,10 +322,10 @@ def main() -> int:
         conn = connect_store_db(args.db)
         run_id = start_sync_run(conn, "picnic", {"categories": len(WINE_L2_CATEGORIES)})
         try:
-            obs_added = save_store_snapshot(conn, run_id, "picnic", records)
+            obs_added = save_store_snapshot(conn, run_id=run_id, store="picnic", records=records)
             finish_sync_run(conn, run_id, "ok", len(records), obs_added)
         except Exception as exc:
-            finish_sync_run(conn, run_id, "error", len(records), obs_added, str(exc))
+            finish_sync_run(conn, run_id, "error", len(records), obs_added, error=str(exc))
             raise
         finally:
             conn.close()
