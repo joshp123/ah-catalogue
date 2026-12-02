@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 from collections import Counter, defaultdict
@@ -33,6 +34,149 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "sites" / "beerculator" / "data"
 DEFAULT_STORES_DB = Path.home() / "grocery-catalogue" / "beer_stores.sqlite"
 STYLE_MAP_PATH = Path(__file__).resolve().parent / "style_map.json"
+
+CLOSED_STYLE_KEYS = {
+    "beer:pils_lager",
+    "beer:blond",
+    "beer:tripel_strong",
+    "beer:dubbel_quad",
+    "beer:ipa",
+    "beer:wit_weizen",
+    "beer:bock_stout",
+    "beer:lambic_wild",
+    "beer:strong_lager",
+    "beer:other_beer",
+    "beer:fruit_pastry",
+    "cider_radler:cider",
+    "cider_radler:radler_shandy",
+    "na:pils_lager",
+    "na:blond_dark",
+    "na:ipa",
+    "na:wit_weizen",
+    "na:radler_fruit",
+}
+
+TAP_KEG_RE = re.compile(
+    r"\b(tapvat|biervat|partyvat|partytap|vaatje|vaatjes|fust|keykeg|perfect\s*draft|"
+    r"blade|mini[\s-]*keg|lager[\s-]*kegs|beer[\s-]*kegs?|keg|torp|draught\s*master)\b",
+    re.I,
+)
+PACK_LABEL_RE = re.compile(r"^(\d+ × \d+ ml|\d+ ml|\d+(?:\.\d+)? L)$")
+BANNED_DATA_SEP_RE = re.compile(r"[·•‣∙●・]|\s\|\s")
+
+EXACT_MULTIPACK_ML: dict[int, tuple[int, int]] = {
+    1320: (4, 330),
+    1760: (4, 440),
+    1980: (6, 330),
+    2130: (6, 355),
+    2640: (8, 330),
+    3520: (8, 440),
+    3960: (12, 330),
+    4260: (12, 355),
+    4400: (10, 440),
+    5280: (12, 440),
+    6600: (15, 440),
+    7200: (24, 300),
+}
+
+
+def resolve_multipack(
+    pack_count: int,
+    unit_ml: int | None,
+    vol_l: float,
+    title: str = "",
+    url: str = "",
+    country: str = "nl",
+) -> tuple[int, int | None, float]:
+    """Recover pack_count and unit_ml when a retailer reports total pack volume as 1 container."""
+    pc = int(pack_count or 1)
+    uml = int(unit_ml) if unit_ml else None
+    total_ml = int(round(vol_l * 1000)) if vol_l > 0 else (pc * uml if (pc and uml) else 0)
+    if pc > 1 or total_ml <= 750:
+        return pc, uml, vol_l
+
+    combined = f"{title or ''} {(url or '').replace('-', ' ').replace('%20', ' ')}".lower()
+    m_cnt = re.search(r"\b(\d+)\s*[-]?\s*(?:pack|stuks|flesjes|blikken|flessen|cans|bottles)\b", combined)
+    word_cnt = 6 if "sixpack" in combined else (4 if "fourpack" in combined else (12 if "twelvepack" in combined else 0))
+    cnt = int(m_cnt.group(1)) if m_cnt else word_cnt
+    if 2 <= cnt <= 36:
+        cand = int(round(total_ml / cnt))
+        if 200 <= cand <= 660 and abs(cand * cnt - total_ml) <= max(20, cnt * 2):
+            return cnt, cand, round(cnt * cand / 1000.0, 4)
+
+    if "krat" in combined:
+        krat_map = {7200: (24, 300), 7920: (24, 330), 6000: (24, 250), 3960: (12, 330), 3600: (12, 300)}
+        if total_ml in krat_map:
+            kc, kml = krat_map[total_ml]
+            return kc, kml, round(kc * kml / 1000.0, 4)
+
+    if total_ml == 7920:
+        kc, kml = (18, 440) if country == "gb" else (24, 330)
+        return kc, kml, round(kc * kml / 1000.0, 4)
+
+    if total_ml in EXACT_MULTIPACK_ML:
+        kc, kml = EXACT_MULTIPACK_ML[total_ml]
+        return kc, kml, round(kc * kml / 1000.0, 4)
+
+    return pc, uml, vol_l
+
+
+def is_tap_keg(
+    title: str = "",
+    url: str = "",
+    category: str = "",
+    pack_count: int = 1,
+    unit_ml: int | None = None,
+) -> bool:
+    """Exclude 5-8 L tap kegs / PerfectDraft / Blade / mini-kegs across all shops."""
+    hay = f"{title or ''} {(url or '').replace('-', ' ').replace('/', ' ')} {category or ''}"
+    if TAP_KEG_RE.search(hay):
+        return True
+    if int(pack_count or 1) == 1 and unit_ml is not None and int(unit_ml) >= 4000:
+        return True
+    return False
+
+
+def clean_text_separators(text: str | None) -> str | None:
+    """Replace disallowed middot/bullet/pipe separators in upstream display strings."""
+    if text is None:
+        return None
+    s = str(text).strip()
+    if not s:
+        return ""
+    s = re.sub(r"\s*[·•‣∙●・]\s*", ", ", s)
+    s = re.sub(r"\s*\|\s*", ": ", s)
+    s = re.sub(r"\s{2,}", " ", s)
+    return s.strip()
+
+
+def clean_brewery_name(brewery_name: str | None) -> str:
+    br = (brewery_name or "").strip()
+    if " / " in br:
+        br = br.split(" / ", 1)[0].strip()
+    return clean_text_separators(br) or ""
+
+
+def assert_clean_export(beers: list[dict[str, Any]]) -> None:
+    """Structural export safety check: valid pack labels, closed styles, zero banned separators."""
+    for b in beers:
+        sk = f"{b.get('tab')}:{b.get('style_group')}"
+        if sk not in CLOSED_STYLE_KEYS:
+            raise ValueError(f"Unrecognized style key in export: {sk!r} (bid={b.get('bid')})")
+        for field in ("display_name", "brewery"):
+            val = b.get(field) or ""
+            if BANNED_DATA_SEP_RE.search(val):
+                raise ValueError(f"Banned separator in {field}={val!r} (bid={b.get('bid')})")
+        for pk in b.get("packs") or []:
+            pl = pk.get("pack_label") or ""
+            if not PACK_LABEL_RE.match(pl):
+                raise ValueError(f"Invalid pack_label={pl!r} for {pk.get('store')}:{pk.get('sku')}")
+            dd = pk.get("discount_desc") or ""
+            if dd and BANNED_DATA_SEP_RE.search(dd):
+                raise ValueError(f"Banned separator in discount_desc={dd!r} for {pk.get('store')}:{pk.get('sku')}")
+            mb = pk.get("multibuy")
+            if isinstance(mb, dict) and mb.get("discount_desc") and BANNED_DATA_SEP_RE.search(mb["discount_desc"]):
+                raise ValueError(f"Banned separator in multibuy={mb['discount_desc']!r} for {pk.get('store')}:{pk.get('sku')}")
 
 
 def load_style_map() -> tuple[set[str], dict[str, tuple[str, str]]]:
@@ -72,9 +216,11 @@ def format_pack_label(pc: int, uml: int | None, raw_size: str | None) -> str:
 
 def clean_display_name(beer_name: str, brewery_name: str) -> str:
     bn = (beer_name or "").strip()
-    br = (brewery_name or "").strip()
+    br = clean_brewery_name(brewery_name)
     if " / " in bn:
-        bn = bn.split(" / ")[0].strip()
+        bn = bn.split(" / ", 1)[0].strip()
+    bn = re.sub(r"\s*\(\d+(?:\.\d+)?%(?:\s+UK(?:\s+(?:Release|Can))?)?\)\s*$", "", bn, flags=re.I).strip()
+    bn = clean_text_separators(bn) or bn
     short_br = br
     for prefix in (
         "Brouwerij der Trappisten van ",
@@ -115,7 +261,15 @@ def clean_display_name(beer_name: str, brewery_name: str) -> str:
     ]
     if any(c in bn_l for c in brand_cues) or (short_br and short_br.lower().split()[0] in bn_l):
         return bn
-    if short_br and short_br.lower() not in ("aldi nederland", "lidl nederland", "spaten-franziskaner-löwenbräu-gruppe"):
+    if short_br and short_br.lower() not in (
+        "aldi nederland",
+        "lidl nederland",
+        "lidl deutschland",
+        "jumbo supermarkten",
+        "aldi stores uk",
+        "aldi stores germany south",
+        "spaten-franziskaner-löwenbräu-gruppe",
+    ):
         return f"{short_br} {bn}"
     return bn
 
@@ -227,6 +381,18 @@ def export_catalogue(
         vol_l = float(s.get("volume_l") or 0)
         if vol_l <= 0:
             continue
+        ah_url = f"https://www.ah.nl{s['web_path']}" if s.get("web_path") else None
+        pc, uml, vol_l = resolve_multipack(
+            int(s.get("pack_count") or 1),
+            s.get("unit_ml"),
+            vol_l,
+            title=s.get("title") or "",
+            url=ah_url or "",
+            country="nl",
+        )
+        if is_tap_keg(s.get("title") or "", ah_url or "", s.get("category") or "", pc, uml):
+            store_sku_stats["ah"]["excluded_keg"] += 1
+            continue
 
         now_c = int(s["price_now_cents"] or 0)
         was_c = int(s["price_was_cents"] or 0)
@@ -235,7 +401,7 @@ def export_catalogue(
         promo_elig = (s.get("promo_eligibility") or "").upper()
         bonus_start = s.get("bonus_start_date")
         bonus_end = s.get("bonus_end_date")
-        discount_desc = s.get("discount_desc")
+        discount_desc = clean_text_separators(s.get("discount_desc"))
 
         is_online_only = promo_elig == "ONLINE_ONLY"
         is_future = bool(bonus_start and bonus_start > today_nl)
@@ -288,8 +454,6 @@ def export_catalogue(
         units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
         eur_per_unit = round(open_eur / units, 3) if units > 0 else None
         eur_per_litre = round(open_eur / vol_l, 2)
-        pc = int(s.get("pack_count") or 1)
-        uml = s.get("unit_ml")
         store_sku_stats["ah"]["matched"] += 1
 
         by_bid[bid].append(
@@ -312,7 +476,7 @@ def export_catalogue(
                 "upcoming_bonus": upcoming_bonus,
                 "eur_per_litre": eur_per_litre,
                 "eur_per_unit": eur_per_unit,
-                "url": f"https://www.ah.nl{s['web_path']}" if s.get("web_path") else None,
+                "url": ah_url,
                 "image_url": s.get("image_url"),
                 "_is_na_hint": bool(s.get("is_alc_free_hint")),
             }
@@ -344,6 +508,17 @@ def export_catalogue(
             if vol_l <= 0:
                 store_sku_stats[st]["no_volume"] += 1
                 continue
+            pc, uml, vol_l = resolve_multipack(
+                int(r["pack_count"] or 1),
+                int(r["unit_ml"]) if r["unit_ml"] else None,
+                vol_l,
+                title=r["title"] or "",
+                url=r["product_url"] or "",
+                country="nl",
+            )
+            if is_tap_keg(r["title"] or "", r["product_url"] or "", r["category"] or "", pc, uml):
+                store_sku_stats[st]["excluded_keg"] += 1
+                continue
 
             open_eur = round(float(r["price_eur"]), 2)
             regular_eur = round(float(r["regular_price_eur"]), 2)
@@ -358,7 +533,7 @@ def export_catalogue(
                 multibuy_info = {
                     "effective_eur": round(float(r["multibuy_effective_unit_eur"]), 2) if r["multibuy_effective_unit_eur"] else None,
                     "min_qty": int(r["min_qualifying_qty"] or 2),
-                    "discount_desc": r["multibuy_desc"],
+                    "discount_desc": clean_text_separators(r["multibuy_desc"]),
                     "online_only": bool(r["is_online_only"]),
                 }
 
@@ -366,13 +541,15 @@ def export_catalogue(
             if r["upcoming_bonus_json"]:
                 try:
                     up = json.loads(r["upcoming_bonus_json"])
-                    if up and up.get("price_eur") and up.get("start_date") and up["start_date"] > today_nl:
+                    up_start = up.get("start_date") if up else None
+                    up_end = up.get("end_date") if up else None
+                    if up and up.get("price_eur") and up_start and up_start > today_nl and not (up_end and up_end < up_start):
                         promo_stats["upcoming_bonus"] += 1
                         upcoming_bonus = {
                             "price_eur": round(float(up["price_eur"]), 2),
-                            "start_date": up["start_date"],
-                            "end_date": up.get("end_date"),
-                            "discount_desc": up.get("discount_desc"),
+                            "start_date": up_start,
+                            "end_date": up_end,
+                            "discount_desc": clean_text_separators(up.get("discount_desc")),
                             "min_qty": int(up.get("min_qualifying_qty") or 1),
                             "online_only": bool(r["is_online_only"]),
                         }
@@ -383,8 +560,6 @@ def export_catalogue(
             units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
             eur_per_unit = round(open_eur / units, 3) if units > 0 else None
             eur_per_litre = round(open_eur / vol_l, 2)
-            pc = int(r["pack_count"] or 1)
-            uml = int(r["unit_ml"]) if r["unit_ml"] else None
             store_sku_stats[st]["matched"] += 1
 
             by_bid[bid].append(
@@ -460,7 +635,7 @@ def export_catalogue(
                 "tab": tab,
                 "style_group": style_group,
                 "name": ub["beer_name"],
-                "brewery": ub["brewery_name"],
+                "brewery": clean_brewery_name(ub["brewery_name"]),
                 "display_name": display_name,
                 "style": ub["type_name"],
                 "abv": abv,
@@ -475,6 +650,7 @@ def export_catalogue(
         )
 
     beers.sort(key=lambda b: (b["packs"][0]["eur_per_litre"], -b["rating"]))
+    assert_clean_export(beers)
 
     generated_at = utcnow()
     summary = {

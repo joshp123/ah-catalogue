@@ -37,6 +37,16 @@ import {
   safeHttpUrl,
 } from "./state.js";
 import { createBandChart } from "../shared/chart.js";
+import {
+  buildClusterItemInnerHtml,
+  buildDesktopRowInnerHtml,
+  buildDrawerKvHtml,
+  buildMobileCardInnerHtml,
+  buildOriginMetaHtml,
+  buildSearchItemInnerHtml,
+  getBottlePlaceholder,
+  renderBetterAlt,
+} from "../shared/render.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,50 +58,15 @@ let extraWinesPromise = null;
 let chart = null;
 let currentHoverKey = null;
 let lastTriggerEl = null;
-let bottlePlaceholderUri = null;
 let activeClusterBottles = null;
 let editingHandleWhich = null;
 
-const BOTTLE_SILHOUETTE_SVG =
-  '<svg class="bottle-silhouette" viewBox="0 0 28 48" aria-hidden="true">' +
-  '<path d="M12 2h4v8l4 6v28a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V16l4-6V2z" fill="currentColor" />' +
-  "</svg>";
-
-function getBottlePlaceholder() {
-  if (bottlePlaceholderUri) return bottlePlaceholderUri;
-  const fill =
-    getComputedStyle(document.documentElement).getPropertyValue("--bottle-placeholder").trim() ||
-    "currentColor";
-  bottlePlaceholderUri =
-    "data:image/svg+xml," +
-    encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 48"><path d="M12 2h4v8l4 6v28a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V16l4-6V2z" fill="${fill}"/></svg>`
-    );
-  return bottlePlaceholderUri;
-}
-
-function bottleImgHtml(url) {
-  const safe = safeHttpUrl(url);
-  if (!safe) {
-    return `<span class="bottle-thumb">${BOTTLE_SILHOUETTE_SVG}</span>`;
-  }
-  return (
-    `<span class="bottle-thumb">` +
-    BOTTLE_SILHOUETTE_SVG +
-    `<img class="bottle-img" src="${escapeHtml(safe)}" alt="" loading="lazy" referrerpolicy="no-referrer" ` +
-    `onload="if(this.naturalWidth>1){if(this.naturalWidth/this.naturalHeight>1.05)this.classList.add('is-wide');this.classList.add('is-loaded');if(this.previousElementSibling)this.previousElementSibling.remove();}" ` +
-    `onerror="this.remove();" />` +
-    `</span>`
-  );
-}
-
-function formatOriginHtml(w) {
+function wineOriginParts(w) {
   const { location, grape } = getOriginParts(w);
-  if (!location && !grape) return "";
   const parts = [];
-  if (location) parts.push(`<span>${escapeHtml(location)}</span>`);
-  if (grape) parts.push(`<span class="origin-grape">${escapeHtml(grape)}</span>`);
-  return parts.join("");
+  if (location) parts.push({ text: location });
+  if (grape) parts.push({ text: grape, className: "origin-grape" });
+  return parts;
 }
 
 function closeTransientPopovers() {
@@ -810,95 +785,47 @@ function renderSortHeaders() {
 }
 
 /* ============================================================
-   Shared price block (desktop table & mobile cards)
+   Typed row/price model builders (rendered by sites/shared/render.js)
    ============================================================ */
-function buildPriceHtml(w, compact = false) {
-  const unitSuffix = w.is_non_standard_size ? `<span class="per-unit">/750 ml</span>` : "";
-  const sizeNote = w.is_non_standard_size
-    ? compact
-      ? `<span class="m-card-note">€${w.checkout_price_eur.toFixed(2)} for ${escapeHtml(w.size_badge)}</span>`
-      : `<div class="price-note">€${w.checkout_price_eur.toFixed(2)} for ${escapeHtml(w.size_badge)}</div>`
-    : "";
-
-  if (w.price_was_eur) {
-    const pct = Math.round((1 - w.price_eur / w.price_was_eur) * 100);
-    const pill = `<span class="bonus-pill">Bonus −${pct}%</span>`;
-    const extraNote =
-      w.is_next_week_preview && w.upcoming_bonus?.start_date
+function winePriceModel(w) {
+  const pct = w.price_was_eur ? Math.round((1 - w.price_eur / w.price_was_eur) * 100) : null;
+  return {
+    currency: "€",
+    price: w.price_eur,
+    priceWas: w.price_was_eur ?? null,
+    unitSuffix: w.is_non_standard_size ? "/750 ml" : "",
+    pillText: pct != null ? `Bonus −${pct}%` : null,
+    extraNote:
+      w.price_was_eur && w.is_next_week_preview && w.upcoming_bonus?.start_date
         ? `From ${formatShortWeekday(w.upcoming_bonus.start_date)}`
-        : w.is_online_only_offer
+        : w.price_was_eur && w.is_online_only_offer
           ? "Online only"
-          : "";
-    if (compact) {
-      return `
-        <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
-        <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
-        ${pill}
-        ${extraNote ? `<span class="m-card-note">${escapeHtml(extraNote)}</span>` : ""}
-        ${sizeNote}
-      `;
-    }
-    return `
-      <div class="price-line">
-        <span class="price-was">€${w.price_was_eur.toFixed(2)}</span>
-        <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
-      </div>
-      <div class="price-sub">${pill}${extraNote ? `<span>${escapeHtml(extraNote)}</span>` : ""}</div>
-      ${sizeNote}
-    `;
-  }
-
-  if (w.is_multibuy && w.multibuy_desc) {
-    const tag = `<span class="neutral-tag">${escapeHtml(w.multibuy_desc)}</span>`;
-    const effNote =
-      w.multibuy_effective_unit_eur && !String(w.multibuy_desc).includes("€")
+          : null,
+    multibuyDesc: !w.price_was_eur && w.is_multibuy && w.multibuy_desc ? w.multibuy_desc : null,
+    multibuyEffNote:
+      !w.price_was_eur &&
+      w.is_multibuy &&
+      w.multibuy_effective_unit_eur &&
+      !String(w.multibuy_desc || "").includes("€")
         ? `€${w.multibuy_effective_unit_eur.toFixed(2)} each`
-        : "";
-    if (compact) {
-      return `
-        <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
-        ${tag}
-        ${effNote ? `<span class="m-card-note">${escapeHtml(effNote)}</span>` : ""}
-        ${sizeNote}
-      `;
-    }
-    return `
-      <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>
-      <div class="price-sub">${tag}</div>
-      ${effNote ? `<div class="price-note">${escapeHtml(effNote)}</div>` : ""}
-      ${sizeNote}
-    `;
-  }
-
-  const subNote = w.card_price_eur
-    ? `€${w.card_price_eur.toFixed(2)} with Gall card`
-    : w.upcoming_bonus
-      ? `€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)}`
-      : "";
-
-  if (compact) {
-    return `
-      <span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span>
-      ${subNote ? `<span class="m-card-note">${escapeHtml(subNote)}</span>` : ""}
-      ${sizeNote}
-    `;
-  }
-  return `
-    <div class="price-line"><span class="price-main">€${w.price_eur.toFixed(2)}${unitSuffix}</span></div>
-    ${subNote ? `<div class="price-note">${escapeHtml(subNote)}</div>` : ""}
-    ${sizeNote}
-  `;
+        : null,
+    subNote:
+      !w.price_was_eur && !w.is_multibuy
+        ? w.card_price_eur
+          ? `€${w.card_price_eur.toFixed(2)} with Gall card`
+          : w.upcoming_bonus
+            ? `€${w.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(w.upcoming_bonus.start_date)}`
+            : null
+        : null,
+    sizeNote: w.is_non_standard_size ? `€${w.checkout_price_eur.toFixed(2)} for ${w.size_badge}` : null,
+  };
 }
 
-function storeCellHtml(w) {
-  const sm = getStoreMeta(w.store);
-  const also =
-    w.otherStores && w.otherStores.length
-      ? `<div class="store-also">also at ${escapeHtml(
-          w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")
-        )}</div>`
-      : "";
-  return `<div class="store-cell-main">${escapeHtml(sm.label)}</div>${also}`;
+function wineOtherStores(w) {
+  return (w.otherStores || []).map((o) => ({
+    shortLabel: getStoreMeta(o.store).shortLabel,
+    price: o.price_eur,
+  }));
 }
 
 function buyCellHtml(w) {
@@ -954,38 +881,33 @@ function renderTableAndMobile(vm) {
   empty.hidden = true;
 
   for (const w of vm.tableRows) {
-    const originHtml = formatOriginHtml(w);
+    const originParts = wineOriginParts(w);
     const sm = getStoreMeta(w.store);
     const skuStr = String(w.sku);
     const isSel = appState.detailBottleKey === skuStr;
     const isHov = currentHoverKey === skuStr;
+    const priceModel = winePriceModel(w);
+    const otherStores = wineOtherStores(w);
+    const buyHtml = buyCellHtml(w);
 
     const tr = document.createElement("tr");
     if (isSel) tr.classList.add("is-selected");
     else if (isHov) tr.classList.add("is-highlighted");
     tr.dataset.sku = skuStr;
-    const styleCellHtml = w.styleInfo.description
-      ? `<span class="style-hint" tabindex="0">${escapeHtml(w.styleInfo.label)}</span>`
-      : `<span class="cell-muted">—</span>`;
-    tr.innerHTML = `
-      <td>
-        <div class="wine-id">
-          ${bottleImgHtml(w.image_url)}
-          <div>
-            <div class="wine-name">${escapeHtml(w.title)}</div>
-            <div class="wine-origin meta-row">${originHtml}</div>
-          </div>
-        </div>
-      </td>
-      <td>${styleCellHtml}</td>
-      <td>${storeCellHtml(w)}</td>
-      <td class="num">
-        <div class="rating-main">${w.rating.toFixed(1)}<span class="rating-star">★</span></div>
-        <div class="rating-sub">${escapeHtml(formatReviews(w.ratings_count))}</div>
-      </td>
-      <td class="num">${buildPriceHtml(w, false)}</td>
-      <td class="num">${buyCellHtml(w)}</td>
-    `;
+    tr.innerHTML = buildDesktopRowInnerHtml({
+      imageUrl: w.image_url,
+      title: w.title,
+      originParts,
+      styleLabel: w.styleInfo.label,
+      styleHasHint: Boolean(w.styleInfo.description),
+      storeLabel: sm.label,
+      otherStores,
+      currency: "€",
+      ratingText: w.rating.toFixed(1),
+      reviewsText: formatReviews(w.ratings_count),
+      priceModel,
+      buyHtml,
+    });
 
     const styleEl = tr.querySelector(".style-hint");
     if (styleEl && w.styleInfo.description) {
@@ -1013,34 +935,19 @@ function renderTableAndMobile(vm) {
     const mr = document.createElement("article");
     mr.className = `m-row${isSel ? " is-selected" : ""}`;
     mr.dataset.sku = skuStr;
-    const mMetaParts = [];
-    if (w.styleInfo.label && w.styleInfo.label !== "—") {
-      mMetaParts.push(`<span class="m-meta-style">${escapeHtml(w.styleInfo.label)}</span>`);
-    }
-    mMetaParts.push(`<span class="m-meta-shop">${escapeHtml(sm.label)}</span>`);
-    if (w.otherStores && w.otherStores.length) {
-      mMetaParts.push(
-        `<span class="m-meta-also">also at ${escapeHtml(
-          w.otherStores.map((o) => `${getStoreMeta(o.store).shortLabel} €${o.price_eur.toFixed(2)}`).join(", ")
-        )}</span>`
-      );
-    }
-    mr.innerHTML = `
-      ${bottleImgHtml(w.image_url)}
-      <div>
-        <div class="wine-name">${escapeHtml(w.title)}</div>
-        <div class="wine-origin meta-row">${originHtml}</div>
-      </div>
-      <div class="m-right">
-        <div class="rating-main">${w.rating.toFixed(1)}<span class="rating-star">★</span></div>
-        <div class="rating-sub">${escapeHtml(formatReviewsShort(w.ratings_count))} reviews</div>
-      </div>
-      <div class="m-meta">${mMetaParts.join("")}</div>
-      <div class="m-foot">
-        <div class="m-price-wrap">${buildPriceHtml(w, true)}</div>
-        ${buyCellHtml(w)}
-      </div>
-    `;
+    mr.innerHTML = buildMobileCardInnerHtml({
+      imageUrl: w.image_url,
+      title: w.title,
+      originParts,
+      styleLabel: w.styleInfo.label,
+      storeLabel: sm.label,
+      otherStores,
+      currency: "€",
+      ratingText: w.rating.toFixed(1),
+      reviewsShortText: `${formatReviewsShort(w.ratings_count)} reviews`,
+      priceModel,
+      buyHtml,
+    });
     mr.querySelector(".buy-link")?.addEventListener("click", (e) => e.stopPropagation());
     mr.querySelector(".basket-add-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1076,20 +983,17 @@ function renderClusterSheet() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "cluster-item";
-    const bonusBadge = w.price_was_eur
-      ? ` <span class="bonus-pill">Bonus −${Math.round((1 - w.price_eur / w.price_was_eur) * 100)}%</span>`
-      : "";
-    btn.innerHTML = `
-      ${bottleImgHtml(w.image_url)}
-      <div class="cluster-item-main">
-        <div class="search-item-title">${escapeHtml(w.title)}</div>
-        <div class="search-item-sub meta-row"><span>${escapeHtml(formatStore(w))}</span><span>${w.rating.toFixed(1)}★ (${escapeHtml(formatReviewsShort(w.ratings_count))})</span></div>
-      </div>
-      <div class="search-item-right">
-        <div>€${w.price_eur.toFixed(2)}</div>
-        <div>${bonusBadge}</div>
-      </div>
-    `;
+    const pillText = w.price_was_eur
+      ? `Bonus −${Math.round((1 - w.price_eur / w.price_was_eur) * 100)}%`
+      : null;
+    btn.innerHTML = buildClusterItemInnerHtml({
+      imageUrl: w.image_url,
+      title: w.title,
+      storeLabel: formatStore(w),
+      ratingSummary: `${w.rating.toFixed(1)}★ (${formatReviewsShort(w.ratings_count)})`,
+      priceText: `€${w.price_eur.toFixed(2)}`,
+      pillText,
+    });
     btn.addEventListener("click", () => {
       activeClusterBottles = null;
       openDetail(String(w.sku));
@@ -1158,16 +1062,13 @@ function buildSearchItemsDom(container, query, onPick) {
     const priceDisplay = w.is_non_standard_size
       ? `€${w.checkout_price_eur.toFixed(2)} (€${w.price_eur.toFixed(2)}/750 ml)`
       : `€${w.price_eur.toFixed(2)}`;
-    btn.innerHTML = `
-      <div>
-        <div class="search-item-title">${escapeHtml(w.title)}</div>
-        <div class="search-item-sub meta-row"><span>${escapeHtml(formatStore(w))}</span><span>${escapeHtml(formatVolume(w.volume_ml, isBoxContainer(w), w.size))}</span></div>
-      </div>
-      <div class="search-item-right">
-        <div>${escapeHtml(priceDisplay)}</div>
-        <div class="search-item-sub">${escapeHtml(ratingTxt)}</div>
-      </div>
-    `;
+    btn.innerHTML = buildSearchItemInnerHtml({
+      title: w.title,
+      primaryMeta: formatStore(w),
+      secondaryMeta: formatVolume(w.volume_ml, isBoxContainer(w), w.size),
+      priceText: priceDisplay,
+      ratingText: ratingTxt,
+    });
     btn.addEventListener("click", () => onPick(rawW));
     container.appendChild(btn);
   }
@@ -1282,7 +1183,7 @@ function renderDetailDrawer(vm) {
   $("drawer-title").textContent = w.title;
   const subEl = $("drawer-sub");
   subEl.classList.add("meta-row");
-  subEl.innerHTML = formatOriginHtml(w);
+  subEl.innerHTML = buildOriginMetaHtml(wineOriginParts(w));
 
   let valueNote = "";
   let altBottle = null;
@@ -1305,27 +1206,19 @@ function renderDetailDrawer(vm) {
     valueNote = "Not plotted on chart";
   }
 
-  const altBox = $("drawer-alt");
-  if (altBottle) {
-    altBox.hidden = false;
-    altBox.innerHTML = "";
-    altBox.append(
-      document.createTextNode(
-        altBottle.price_eur < vmPoint.price_eur ? "Better value instead: " : "Higher rated at the same price: "
-      )
-    );
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "inline-link-btn";
-    btn.textContent = `${altBottle.title} (${getStoreMeta(altBottle.store).shortLabel})`;
-    btn.addEventListener("click", () => dispatch({ type: "OPEN_DETAIL", key: String(altBottle.sku) }));
-    altBox.appendChild(btn);
-    altBox.appendChild(
-      document.createTextNode(` (€${altBottle.price_eur.toFixed(2)}, ${altBottle.rating.toFixed(1)}★)`)
-    );
-  } else {
-    altBox.hidden = true;
-  }
+  renderBetterAlt(
+    $("drawer-alt"),
+    altBottle
+      ? {
+          isCheaper: altBottle.price_eur < vmPoint.price_eur,
+          title: altBottle.title,
+          storeShort: getStoreMeta(altBottle.store).shortLabel,
+          priceText: `€${altBottle.price_eur.toFixed(2)}`,
+          ratingText: `${altBottle.rating.toFixed(1)}★`,
+          onOpen: () => dispatch({ type: "OPEN_DETAIL", key: String(altBottle.sku) }),
+        }
+      : null
+  );
 
   const sizeEquiv = w.is_non_standard_size
     ? ` (€${w.checkout_price_eur.toFixed(2)} for ${w.size_badge})`
@@ -1368,12 +1261,7 @@ function renderDetailDrawer(vm) {
     kvRows.push(["Grapes", w.grapes.join(", ")]);
   }
 
-  $("drawer-kv").innerHTML = kvRows
-    .map(
-      ([k, v]) =>
-        `<div class="kv-row"><span class="kv-label">${escapeHtml(k)}</span><span class="kv-val">${escapeHtml(v)}</span></div>`
-    )
-    .join("");
+  $("drawer-kv").innerHTML = buildDrawerKvHtml(kvRows);
 
   const t = w.taste || {};
   const meters = [

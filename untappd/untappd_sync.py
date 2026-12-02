@@ -107,32 +107,41 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def parse_pack_volume(size: str | None, title: str | None = None) -> tuple[int, int | None, float]:
-    """Return (pack_count, unit_ml, total_volume_l) from AH sales_unit_size + title."""
+def parse_pack_volume(size: str | None, title: str | None = None, web_path: str | None = None) -> tuple[int, int | None, float]:
+    """Return (pack_count, unit_ml, total_volume_l) from AH sales_unit_size + title/web_path."""
     s = (size or "").lower().replace(",", ".").strip()
-    m_pack = re.search(r"(\d+)\s*[x×]\s*([0-9.]+)\s*(ml|cl|l)\b", s)
-    if m_pack:
-        cnt = int(m_pack.group(1))
-        val = float(m_pack.group(2))
-        unit = m_pack.group(3)
-        unit_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
-        return cnt, unit_ml, round(cnt * unit_ml / 1000.0, 4)
+    t = (title or "").lower().replace(",", ".")
+    p = (web_path or "").lower().replace("-", " ")
+
+    # Check explicit N x M ml in both size and title before single total volume
+    for raw in (s, t):
+        m_pack = re.search(r"(\d+)\s*[x×]\s*([0-9.]+)\s*(ml|cl|l)\b", raw)
+        if m_pack:
+            cnt = int(m_pack.group(1))
+            val = float(m_pack.group(2))
+            unit = m_pack.group(3)
+            unit_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
+            return cnt, unit_ml, round(cnt * unit_ml / 1000.0, 4)
 
     m_single = re.search(r"([0-9.]+)\s*(ml|cl|l)\b", s)
     if m_single:
         val = float(m_single.group(1))
         unit = m_single.group(2)
         total_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
+        combined = f"{t} {p}"
+        m_cnt = re.search(r"\b(\d+)\s*[-]?\s*(?:pack|stuks|flesjes|blikken|flessen)\b", combined)
+        word_cnt = 6 if "sixpack" in combined else (4 if "fourpack" in combined else (12 if "twelvepack" in combined else 0))
+        cnt = int(m_cnt.group(1)) if m_cnt else word_cnt
+        if 2 <= cnt <= 36 and total_ml > 750:
+            cand_uml = int(round(total_ml / cnt))
+            if 200 <= cand_uml <= 660 and abs(cand_uml * cnt - total_ml) <= max(20, cnt * 2):
+                return cnt, cand_uml, round(cnt * cand_uml / 1000.0, 4)
+        if "krat" in combined:
+            krat_map = {7200: (24, 300), 7920: (24, 330), 6000: (24, 250), 3960: (12, 330), 3600: (12, 300)}
+            if total_ml in krat_map:
+                kc, kml = krat_map[total_ml]
+                return kc, kml, round(kc * kml / 1000.0, 4)
         return 1, total_ml, round(total_ml / 1000.0, 4)
-
-    t = (title or "").lower().replace(",", ".")
-    m_t = re.search(r"(\d+)\s*[x×]\s*([0-9.]+)\s*(ml|cl|l)\b", t)
-    if m_t:
-        cnt = int(m_t.group(1))
-        val = float(m_t.group(2))
-        unit = m_t.group(3)
-        unit_ml = int(round(val * (1.0 if unit == "ml" else (10.0 if unit == "cl" else 1000.0))))
-        return cnt, unit_ml, round(cnt * unit_ml / 1000.0, 4)
 
     return 1, None, 0.0
 
@@ -174,7 +183,7 @@ def load_ah_beers(ah_db: Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in rows:
         d = dict(r)
-        pc, uml, vol_l = parse_pack_volume(d.get("size"), d.get("title"))
+        pc, uml, vol_l = parse_pack_volume(d.get("size"), d.get("title"), d.get("web_path"))
         d["pack_count"] = pc
         d["unit_ml"] = uml
         d["volume_l"] = vol_l

@@ -11,7 +11,7 @@ DIST_ID="${BEERCULATOR_CF_ID:-}"
 
 export AWS_PAGER=""
 
-python3 "${SCRIPT_DIR}/../../scripts/check_tokens.py" --site beerculator
+python3 "${SCRIPT_DIR}/../../scripts/check_tokens.py"
 
 aws s3 sync "${SCRIPT_DIR}/" "s3://${BUCKET}/" \
   --delete \

@@ -156,7 +156,7 @@ function renderHeroAndYears() {
     const hPx = Math.max(3, Math.round((Math.abs(b.pct) / maxAbs) * maxBarPx));
     const sel = state.period === b.key ? " is-selected" : "";
     const yrLbl = b.isPartial ? `${b.year}*` : String(b.year);
-    const tip = `${b.year}${b.isPartial ? " (to 27 Nov)" : ""}: ${fmtPct(b.pct)} (${fmtEur(b.startEur, 0)} → ${fmtEur(b.endEur, 0)} · ${b.count} products)`;
+    const tip = `${b.year}${b.isPartial ? " (to 27 Nov)" : ""}: ${fmtPct(b.pct)} (${fmtEur(b.startEur, 0)} → ${fmtEur(b.endEur, 0)}, ${b.count} products)`;
     return `
       <button type="button" class="yoy-col${sel}" data-year="${b.key}" title="${esc(tip)}" aria-pressed="${state.period === b.key}">
         <span class="yoy-pct ${cls}">${fmtPct(b.pct)}</span>
@@ -308,7 +308,7 @@ function formatPriceCell(r, pd) {
     if (state.unit === "unit" && hasUnit && bn.eff_unit_eur > 0) {
       return {
         line1: `<span class="price-was">${fmtUnitForItem(it, showUnit)}</span><span class="price-bonus">${fmtUnitForItem(it, bn.eff_unit_eur)}</span>`,
-        line2: `Bonus ${esc(cleanLbl)}${minTag} · ${fmtCents(bn.eff_cents)}`,
+        line2: `Bonus ${esc(cleanLbl)}${minTag} (${fmtCents(bn.eff_cents)})`,
         isBonus: true,
       };
     }
@@ -484,7 +484,7 @@ function renderTable() {
     const inB = inBasketSet.has(it.s);
 
     const subLeft = isBasket
-      ? `${it.pk ? `${esc(it.pk)} · ` : ""}${fmtCount(r.packs)}${pd.qtySuffix} (${fmtEur(r.spendEur, 0)})`
+      ? `${it.pk ? `${esc(it.pk)}, ` : ""}${fmtCount(r.packs)}${pd.qtySuffix} (${fmtEur(r.spendEur, 0)})`
       : `${esc(it.pk || "")}`;
 
     const bottomLeft = isBasket
@@ -561,16 +561,16 @@ function renderInspector(openSheet = false) {
   img.hidden = !it.i;
 
   $("insp-title").textContent = it.t;
-  const drainedNote = it.du > 0 && it.ub ? ` · ${fmtUnitForItem(it, it.du)} drained` : "";
+  const drainedNote = it.du > 0 && it.ub ? `, ${fmtUnitForItem(it, it.du)} drained` : "";
   $("insp-meta").innerHTML = `
-    ${it.pk ? `<span>${esc(it.pk)}${drainedNote}</span><span>·</span>` : ""}
+    ${it.pk ? `<span>${esc(it.pk)}${drainedNote}</span>` : ""}
     <a class="insp-link" href="https://www.ah.nl/producten/product/wi${it.s}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
   `;
 
   // Concise buying summary right in the header (replaces the 3 duplicate stat tiles!)
   if (periodRow && periodRow.packs > 0) {
     const orderPart = periodRow.shops > 0 ? ` in ${fmtOrders(periodRow.shops)}` : "";
-    const lastPart = periodRow.lastDay > 0 ? ` · last ${fmtCents(periodRow.lastPriceC)} (${fmtDateShort(periodRow.lastDay)})` : "";
+    const lastPart = periodRow.lastDay > 0 ? `, last ${fmtCents(periodRow.lastPriceC)} (${fmtDateShort(periodRow.lastDay)})` : "";
     $("insp-buying").textContent = `${fmtCount(periodRow.packs)} packs${orderPart}${lastPart}`;
   } else {
     $("insp-buying").textContent = it.now > 0
@@ -581,7 +581,7 @@ function renderInspector(openSheet = false) {
   // Exception-only callouts (Bonus, Shrinkflation / pack change, SKU switch)
   let callouts = "";
   if (it.bn) {
-    const minNote = it.bn.min_qty > 1 ? ` · min ${it.bn.min_qty}` : "";
+    const minNote = it.bn.min_qty > 1 ? `, min ${it.bn.min_qty}` : "";
     callouts += `
       <div class="callout-box callout-bonus">
         On Bonus: ${esc(it.bn.label)} — ${fmtCents(it.bn.eff_cents)}${it.bn.eff_unit_eur ? ` (${fmtUnitForItem(it, it.bn.eff_unit_eur)})` : ""}${minNote}
@@ -593,17 +593,17 @@ function renderInspector(openSheet = false) {
   const smaller = zList.filter((ev) => ev.new_qty < ev.old_qty);
   if (smaller.length) {
     const ev = smaller[smaller.length - 1];
-    const pNote = ev.before_cents && ev.after_cents ? ` · ${fmtCents(ev.before_cents)} → ${fmtCents(ev.after_cents)}` : "";
+    const pNote = ev.before_cents && ev.after_cents ? `, ${fmtCents(ev.before_cents)} → ${fmtCents(ev.after_cents)}` : "";
     if (ev.unit_delta_pct > 1.0) {
       callouts += `
         <div class="callout-box callout-shrink">
-          ${fmtDateShort(ev.date)} · ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote} (${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)})
+          ${fmtDateShort(ev.date)}: ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote} (${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)})
         </div>
       `;
     } else {
       callouts += `
         <div class="callout-box callout-neutral">
-          ${fmtDateShort(ev.date)} · ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote} · ${Math.abs(ev.unit_delta_pct) < 1 ? "same unit price" : `${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)}`}
+          ${fmtDateShort(ev.date)}: ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote} (${Math.abs(ev.unit_delta_pct) < 1 ? "same unit price" : `${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)}`})
         </div>
       `;
     }
@@ -660,7 +660,7 @@ function renderInspector(openSheet = false) {
     let prevI = -1;
     for (const i of ordered) {
       if (prevI >= 0 && i > prevI + 1) {
-        html += `<div class="cell-sub" style="text-align:center;padding:2px 0">··· ${i - prevI - 1} more ···</div>`;
+        html += `<div class="cell-sub" style="text-align:center;padding:2px 0">${i - prevI - 1} more</div>`;
       }
       prevI = i;
       const p = allPeers[i];
@@ -668,12 +668,12 @@ function renderInspector(openSheet = false) {
       const isCheap = i === 0;
       const barPct = Math.max(2, Math.round((p.gu / maxGu) * 100));
       const bonNote = p.bn
-        ? ` · <span class="is-bon">Bonus ${p.bn.eff_unit_eur ? fmtUnitForItem(p, p.bn.eff_unit_eur) : fmtCents(p.bn.eff_cents)}</span>`
+        ? ` <span class="is-bon">Bonus ${p.bn.eff_unit_eur ? fmtUnitForItem(p, p.bn.eff_unit_eur) : fmtCents(p.bn.eff_cents)}</span>`
         : "";
       html += `
         <div class="ladder-row${isCur ? " is-current" : ""}${isCheap ? " is-cheapest" : ""}" data-peer-sku="${p.s}">
           <div class="ladder-info">
-            <div class="ladder-name">${esc(p.t)}${p.pk ? ` · ${esc(p.pk)}` : ""}</div>
+            <div class="ladder-name">${esc(p.t)}${p.pk ? ` (${esc(p.pk)})` : ""}</div>
             <div class="ladder-meta">${fmtCents(p.now)}${bonNote}</div>
           </div>
           <div class="ladder-track"><div class="ladder-fill" style="width:${barPct}%"></div></div>
@@ -911,7 +911,7 @@ function wireEvents() {
             ${it.i ? `<img class="search-thumb" src="${imgUrl(it.i)}" alt="" />` : `<div class="search-thumb"></div>`}
             <div style="min-width:0">
               <div class="search-item-title">${esc(it.t)}</div>
-              <div class="search-item-sub">${esc(it.pk)}${inBasket.has(it.s) ? " · In basket" : ""}</div>
+              <div class="search-item-sub">${esc(it.pk)}${inBasket.has(it.s) ? " (In basket)" : ""}</div>
             </div>
           </div>
           <div class="search-item-right">

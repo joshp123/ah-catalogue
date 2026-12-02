@@ -325,13 +325,17 @@ def extract_promo_info(
     for pr in promos:
         tags = [t.get("text", "").strip() for t in (pr.get("tags") or []) if t.get("text")]
         primary_tags = [t.get("text", "").strip() for t in (pr.get("tags") or []) if t.get("text") and not t.get("inverse")]
-        label = " · ".join(tags) if tags else None
-        primary_label = " · ".join(primary_tags) if primary_tags else label
+        label = ", ".join(tags) if tags else None
+        primary_label = ", ".join(primary_tags) if primary_tags else label
 
         st = pr.get("start") or {}
         en = pr.get("end") or {}
         start_d = parse_iso_date(st.get("iso")) or parse_dutch_day_month(st.get("date"), st.get("monthShort"))
         end_d = parse_iso_date(en.get("iso")) or parse_dutch_day_month(en.get("date"), en.get("monthShort"))
+        if start_d and end_d and start_d > end_d:
+            # Annual/long-running promo where start month rolled into next year relative to end_d
+            sy = int(start_d[:4]) - 1
+            start_d = f"{sy:04d}{start_d[4:]}"
         period_desc = (pr.get("durationTexts") or {}).get("shortTitle") or (
             f"{start_d} t/m {end_d}" if (start_d and end_d) else None
         )

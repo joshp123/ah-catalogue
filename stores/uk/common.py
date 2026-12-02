@@ -61,7 +61,7 @@ def pack(title, shelf_price, unit_price, unit):
     # identify a standard package size. Never store the raw price ratio as a volume.
     if shelf_price and unit_price and unit in {"litre", "ltr"} and not amounts:
         sizes = (200, 250, 275, 300, 330, 355, 375, 400, 440, 500, 550, 568, 600, 620,
-                 650, 660, 700, 750, 1000, 1500, 2000, 5000)
+                 650, 660, 700, 750, 1000, 1500, 2000)
         possible = [ml for ml in sizes if abs(shelf_price / (ml * count / 1000) - unit_price) < 0.0051]
         if len(possible) == 1:
             ml = possible[0]
@@ -89,7 +89,7 @@ def normalize(store, p, current, regular, was, descriptions):
         "in_stock": p["inStock"] is True, "price_gbp": float(current), "regular_price_gbp": float(regular),
         "price_was_gbp": float(was) if was is not None else None,
         "gbp_per_litre": round(current / volume, 2) if volume else None,
-        "is_offer": bool(descriptions), "discount_desc": " | ".join(dict.fromkeys(descriptions)) or None,
+        "is_offer": bool(descriptions), "discount_desc": ", ".join(dict.fromkeys(descriptions)) or None,
         "image_url": p.get("image"), "product_url": p.get("url"),
     }
 

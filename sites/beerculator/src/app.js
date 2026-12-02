@@ -1,7 +1,8 @@
 /**
- * UI controller for Beerculator (NL + UK) wired to sites/shared/base.css and sites/shared/chart.js.
+ * UI controller for Beerculator (NL + UK) wired to sites/shared/base.css,
+ * sites/shared/chart.js, and sites/shared/render.js.
  * Keeps additive drink tabs, multi-select styles, €/unit & £/unit mode, and ?uk=1 country switch,
- * while sharing Albert Wine's chart, handle pills, mobile search overlay, and token contract.
+ * while rendering 1:1 with Albert Wine through the shared typed components.
  */
 
 import {
@@ -10,6 +11,7 @@ import {
   STORE_GROUPS,
   STYLE_DEFS,
   computeViewModel,
+  findBetterAlternative,
   formatReviews,
   formatReviewsShort,
   formatShortWeekday,
@@ -21,43 +23,28 @@ import {
   getDefaultStyleKeysForTabs,
   getStoreMeta,
   getStoresForCountry,
+  getStyleMeta,
+  isTapKegPack,
   resolvePackPricing,
   safeHttpUrl,
   searchAllBeers,
   styleKey,
 } from "./core.js";
 import { createBandChart } from "../shared/chart.js";
+import {
+  buildClusterItemInnerHtml,
+  buildDesktopRowInnerHtml,
+  buildDrawerKvHtml,
+  buildMobileCardInnerHtml,
+  buildOriginMetaHtml,
+  buildSearchItemInnerHtml,
+  escapeHtml,
+  getBottlePlaceholder,
+  renderBetterAlt,
+} from "../shared/render.js";
 
 const STORES_STORAGE_PREFIX = "beerculator.stores.v1";
 const UK_FLAG_STORAGE_KEY = "beerculator.uk_flag.v1";
-
-const BOTTLE_SILHOUETTE_SVG =
-  '<svg class="bottle-silhouette" viewBox="0 0 28 48" aria-hidden="true">' +
-  '<path d="M12 2h4v8l4 6v28a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V16l4-6V2z" fill="currentColor" />' +
-  "</svg>";
-
-let bottlePlaceholderUri = null;
-function getBottlePlaceholder() {
-  if (bottlePlaceholderUri) return bottlePlaceholderUri;
-  const fill =
-    getComputedStyle(document.documentElement).getPropertyValue("--bottle-placeholder").trim() ||
-    "currentColor";
-  bottlePlaceholderUri =
-    "data:image/svg+xml," +
-    encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 48"><path d="M12 2h4v8l4 6v28a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V16l4-6V2z" fill="${fill}"/></svg>`
-    );
-  return bottlePlaceholderUri;
-}
-
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function storageKeyForCountry(country) {
   return country === "nl" ? STORES_STORAGE_PREFIX : `${STORES_STORAGE_PREFIX}.${country}`;
@@ -115,7 +102,8 @@ const state = {
   axis: "ppl",
   selectedStyles: getDefaultStyleKeys(),
   stores: loadSavedStores(initCfg.country),
-  bonusFilter: "all",
+  storePickerCleared: false,
+  bonusMode: "current",
   minPrice: initMeta.defaultMin,
   maxPrice: initMeta.defaultMax,
   sortBy: "rating",
@@ -144,40 +132,23 @@ function el(tag, className, text) {
   return node;
 }
 
-function makeMetaRow(parts, extraClass = "") {
-  const row = el("div", `meta-row${extraClass ? ` ${extraClass}` : ""}`);
-  for (const part of parts) {
-    if (!part) continue;
-    row.appendChild(el("span", "", part));
-  }
-  return row;
+function showStylePopover(anchorEl, text) {
+  const pop = $("style-popover");
+  if (!pop || !text) return;
+  pop.textContent = text;
+  pop.hidden = false;
+  const r = anchorEl.getBoundingClientRect();
+  const pw = pop.offsetWidth || 280;
+  const left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left));
+  const top =
+    r.bottom + 8 + pop.offsetHeight > window.innerHeight ? r.top - pop.offsetHeight - 8 : r.bottom + 8;
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
 }
 
-function makeBottleThumb(url, altText = "") {
-  const wrap = el("span", "bottle-thumb");
-  const safe = safeHttpUrl(url);
-  if (!safe) {
-    wrap.innerHTML = BOTTLE_SILHOUETTE_SVG;
-    return wrap;
-  }
-  wrap.innerHTML = BOTTLE_SILHOUETTE_SVG;
-  const img = document.createElement("img");
-  img.className = "bottle-img";
-  img.loading = "lazy";
-  img.decoding = "async";
-  img.referrerPolicy = "no-referrer";
-  img.alt = altText;
-  img.src = safe;
-  img.addEventListener("load", () => {
-    if (img.naturalWidth > 1) {
-      img.classList.add("is-loaded");
-      const sil = wrap.querySelector(".bottle-silhouette");
-      if (sil) sil.hidden = true;
-    }
-  });
-  img.addEventListener("error", () => img.remove());
-  wrap.appendChild(img);
-  return wrap;
+function hideStylePopover() {
+  const pop = $("style-popover");
+  if (pop) pop.hidden = true;
 }
 
 function formatShortDate(isoDate) {
@@ -219,6 +190,7 @@ function setDropdownOpen(which, open) {
   }
   panel.hidden = !open;
   btn.setAttribute("aria-expanded", String(open));
+  if (!open && !isStyle) state.storePickerCleared = false;
   syncScrim();
 }
 
@@ -229,8 +201,10 @@ function closeAllOverlays({ restoreFocus = false } = {}) {
   $("store-dropdown-panel").hidden = true;
   $("style-dropdown-btn").setAttribute("aria-expanded", "false");
   $("store-dropdown-btn").setAttribute("aria-expanded", "false");
+  state.storePickerCleared = false;
   $("cluster-sheet-panel").hidden = true;
   state.clusterItems = null;
+  hideStylePopover();
   if (!$("detail-drawer").hidden) {
     $("detail-drawer").hidden = true;
     state.selectedBid = null;
@@ -254,7 +228,7 @@ function ensureAtLeastOneActiveStyle() {
 }
 
 /* ============================================================
-   Option 1: Inline handle pill editor on chart X-axis
+   Inline handle pill editor on chart X-axis
    ============================================================ */
 function openInlineHandleEdit(which, box) {
   const input = $("handle-inline-input");
@@ -398,6 +372,9 @@ function formatStyleTriggerLabel() {
 
 function renderStyleDropdown(vm) {
   $("style-dropdown-label").textContent = formatStyleTriggerLabel();
+  const styleCntEl = $("style-dropdown-count");
+  if (styleCntEl) styleCntEl.textContent = vm.universe.length.toLocaleString("en-US");
+
   const panel = $("style-dropdown-panel");
   const prevScroll = panel.querySelector(".store-dd-body")?.scrollTop || 0;
   panel.textContent = "";
@@ -410,15 +387,26 @@ function renderStyleDropdown(vm) {
   sheetHead.appendChild(doneBtn);
   panel.appendChild(sheetHead);
 
+  const activeAllKeys = getAllStyleKeysForTabs(state.tabs);
+  const activeDefKeys = getDefaultStyleKeysForTabs(state.tabs);
+  const checkedKeys = activeAllKeys.filter((k) => state.selectedStyles.has(k));
+  const isExactClassic =
+    checkedKeys.length === activeDefKeys.length && activeDefKeys.every((k) => state.selectedStyles.has(k));
+  const isExactAll = activeAllKeys.length > 0 && checkedKeys.length === activeAllKeys.length;
+
   const presetsRow = el("div", "store-dd-presets");
-  const classicBtn = el("button", "store-dd-preset-btn", "Classic styles");
+  const classicBtn = el(
+    "button",
+    `store-dd-preset-btn${isExactClassic && !isExactAll ? " is-active" : ""}`,
+    "Classic styles"
+  );
   classicBtn.type = "button";
   classicBtn.addEventListener("click", () => {
     for (const k of getAllStyleKeysForTabs(state.tabs)) state.selectedStyles.delete(k);
     for (const k of getDefaultStyleKeysForTabs(state.tabs)) state.selectedStyles.add(k);
     render({ rebuildChart: true });
   });
-  const allBtn = el("button", "store-dd-preset-btn", "All styles");
+  const allBtn = el("button", `store-dd-preset-btn${isExactAll ? " is-active" : ""}`, "All styles");
   allBtn.type = "button";
   allBtn.addEventListener("click", () => {
     for (const k of getAllStyleKeysForTabs(state.tabs)) state.selectedStyles.add(k);
@@ -430,7 +418,6 @@ function renderStyleDropdown(vm) {
   const body = el("div", "store-dd-body");
   const activeTabList = BEER_TABS.filter((t) => state.tabs.has(t.id));
   const multiTab = activeTabList.length > 1;
-  const activeAllKeys = getAllStyleKeysForTabs(state.tabs);
 
   for (const t of activeTabList) {
     const defs = STYLE_DEFS[t.id] || [];
@@ -547,35 +534,60 @@ function renderStoreDropdown(vm) {
   const prevScroll = panel.querySelector(".store-dd-body")?.scrollTop || 0;
 
   $("store-dropdown-label").textContent = formatShopTriggerLabel(availableStores);
+  const storeCntEl = $("store-dropdown-count");
+  if (storeCntEl) {
+    let tabTotal = 0;
+    for (const tid of state.tabs) tabTotal += vm.tabCounts[tid] || 0;
+    storeCntEl.textContent = tabTotal.toLocaleString("en-US");
+  }
   panel.textContent = "";
 
+  const isCleared = Boolean(state.storePickerCleared);
   const sheetHead = el("div", "store-dd-sheet-head");
   sheetHead.appendChild(el("span", "store-dd-sheet-title", "Choose shops"));
   const doneBtn = el("button", "sheet-done-btn", "Done");
   doneBtn.type = "button";
+  doneBtn.disabled = isCleared;
   doneBtn.addEventListener("click", () => closeAllOverlays({ restoreFocus: true }));
   sheetHead.appendChild(doneBtn);
   panel.appendChild(sheetHead);
 
   const superIds = availableStores.filter((s) => s.group === "supermarket").map((s) => s.id);
-  if (superIds.length !== availableIds.length) {
-    const presetsRow = el("div", "store-dd-presets");
-    const superBtn = el("button", "store-dd-preset-btn", "Supermarkets");
-    superBtn.type = "button";
-    superBtn.addEventListener("click", () => {
-      state.stores = new Set(superIds);
-      saveStores(state.country, state.stores);
-      render({ rebuildChart: true });
-    });
-    const allBtn = el("button", "store-dd-preset-btn", "All shops");
-    allBtn.type = "button";
-    allBtn.addEventListener("click", () => {
-      state.stores = new Set(availableIds);
-      saveStores(state.country, state.stores);
-      render({ rebuildChart: true });
-    });
-    presetsRow.append(superBtn, allBtn);
-    panel.appendChild(presetsRow);
+  const isExactSupers =
+    !isCleared &&
+    superIds.length > 0 &&
+    state.stores.size === superIds.length &&
+    superIds.every((id) => state.stores.has(id));
+  const isExactAll = !isCleared && availableIds.length > 0 && state.stores.size === availableIds.length;
+
+  const presetsRow = el("div", "store-dd-presets");
+  const superBtn = el("button", `store-dd-preset-btn${isExactSupers ? " is-active" : ""}`, "Supermarkets");
+  superBtn.type = "button";
+  superBtn.addEventListener("click", () => {
+    state.storePickerCleared = false;
+    state.stores = new Set(superIds);
+    saveStores(state.country, state.stores);
+    render({ rebuildChart: true });
+  });
+  const allBtn = el("button", `store-dd-preset-btn${isExactAll ? " is-active" : ""}`, "All shops");
+  allBtn.type = "button";
+  allBtn.addEventListener("click", () => {
+    state.storePickerCleared = false;
+    state.stores = new Set(availableIds);
+    saveStores(state.country, state.stores);
+    render({ rebuildChart: true });
+  });
+  const clearBtn = el("button", `store-dd-preset-btn${isCleared ? " is-active" : ""}`, "Clear");
+  clearBtn.type = "button";
+  clearBtn.addEventListener("click", () => {
+    state.storePickerCleared = true;
+    renderStoreDropdown(vm);
+  });
+  presetsRow.append(superBtn, allBtn, clearBtn);
+  panel.appendChild(presetsRow);
+
+  if (isCleared) {
+    panel.appendChild(el("div", "store-dd-hint", "Select at least one shop"));
   }
 
   const body = el("div", "store-dd-body");
@@ -585,13 +597,16 @@ function renderStoreDropdown(vm) {
 
     const section = el("div", "store-dd-group");
     const head = el("div", "store-dd-group-head");
-    const grpAllOn = grpStores.every((s) => state.stores.has(s.id));
+    const grpAllOn = !isCleared && grpStores.every((s) => state.stores.has(s.id));
     head.appendChild(el("span", "store-dd-group-title", grp.label));
 
     const toggleBtn = el("button", "store-dd-group-toggle", grpAllOn ? "None" : "All");
     toggleBtn.type = "button";
     toggleBtn.addEventListener("click", () => {
-      if (grpAllOn) {
+      if (isCleared) {
+        state.storePickerCleared = false;
+        state.stores = new Set(grpStores.map((s) => s.id));
+      } else if (grpAllOn) {
         const remaining = [...state.stores].filter((id) => !grpStores.some((s) => s.id === id));
         if (!remaining.length) return;
         state.stores = new Set(remaining);
@@ -606,7 +621,8 @@ function renderStoreDropdown(vm) {
 
     const list = el("div", "store-dd-list");
     for (const s of grpStores) {
-      const checked = state.stores.has(s.id);
+      const checked = !isCleared && state.stores.has(s.id);
+      const isLastChecked = checked && state.stores.size <= 1;
       const cnt = vm.storeCounts[s.id] || 0;
       const row = el("div", `store-dd-opt${checked ? " is-checked" : ""}`);
       row.dataset.storeId = s.id;
@@ -615,8 +631,12 @@ function renderStoreDropdown(vm) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = checked;
+      cb.disabled = isLastChecked;
       cb.addEventListener("change", () => {
-        if (cb.checked) {
+        if (isCleared) {
+          state.storePickerCleared = false;
+          state.stores = new Set([s.id]);
+        } else if (cb.checked) {
           state.stores.add(s.id);
         } else {
           if (state.stores.size <= 1) {
@@ -633,21 +653,29 @@ function renderStoreDropdown(vm) {
 
       const onlyBtn = el("button", "store-dd-only", "Only");
       onlyBtn.type = "button";
+      onlyBtn.hidden = isLastChecked;
       onlyBtn.setAttribute("aria-label", `Select only ${s.label}`);
       onlyBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        state.storePickerCleared = false;
         state.stores = new Set([s.id]);
         saveStores(state.country, state.stores);
         render({ rebuildChart: true });
       });
 
-      row.append(checkLabel, onlyBtn, el("span", "store-dd-count", cnt));
+      row.append(checkLabel, onlyBtn, el("span", "store-dd-count", cnt.toLocaleString("en-US")));
       list.appendChild(row);
     }
     section.appendChild(list);
     body.appendChild(section);
   }
   panel.appendChild(body);
+
+  const footText =
+    state.country === "gb"
+      ? `${allBeers.length.toLocaleString("en-US")} rated beers across UK supermarkets`
+      : `${allBeers.length.toLocaleString("en-US")} rated beers across supermarkets, wholesale & specialists`;
+  panel.appendChild(el("div", "store-dd-foot", footText));
   body.scrollTop = prevScroll;
 }
 
@@ -660,7 +688,7 @@ function renderLegendAndSummary(vm) {
   const offerWord = state.country === "gb" ? "Offers" : "Bonus";
 
   const topCnt = vm.tableRows.length;
-  const offerCnt = vm.tableRows.filter((p) => p.bp.is_bonus || p.bp.is_next_week_offer).length;
+  const offerCnt = vm.tableRows.filter((p) => p.bp.is_bonus || p.bp.is_next_week_preview).length;
   const outCnt = Math.max(0, vm.bandPoints.length - topCnt);
   const lowCnt = Math.max(0, vm.points.length - vm.bandPoints.length);
 
@@ -678,7 +706,7 @@ function renderLegendAndSummary(vm) {
   addItem("lg-band", "Best value");
   addItem("lg-dot-solid", "Top pick", topCnt);
   addItem("lg-dot-bonus", offerWord, offerCnt);
-  addItem("lg-dot-hollow", "Outside range", outCnt);
+  addItem("lg-dot-hollow", "Outside budget", outCnt);
   addItem("lg-dot-below", "Lower rated", lowCnt);
 
   const summaryEl = $("chart-summary");
@@ -697,6 +725,53 @@ function renderLegendAndSummary(vm) {
       document.createTextNode(` ${rangeTxt}`)
     );
     summaryEl.appendChild(rangeStat);
+  }
+
+  const availableIds = vm.availableStores.map((s) => s.id);
+  const superIds = vm.availableStores.filter((s) => s.group === "supermarket").map((s) => s.id);
+  const allShopsSelected = availableIds.length > 0 && state.stores.size === availableIds.length;
+  const exactSupersSelected =
+    superIds.length > 0 &&
+    state.stores.size === superIds.length &&
+    superIds.every((id) => state.stores.has(id));
+  const hasExtraShops = availableIds.length > superIds.length;
+
+  if (hasExtraShops && exactSupersSelected && vm.totalAllShopsInTabs > vm.universe.length) {
+    const allLink = el(
+      "button",
+      "chart-scale-link",
+      `Include wholesale & specialists (${vm.totalAllShopsInTabs.toLocaleString("en-US")})`
+    );
+    allLink.type = "button";
+    allLink.addEventListener("click", () => {
+      state.stores = new Set(availableIds);
+      saveStores(state.country, state.stores);
+      render({ rebuildChart: true });
+    });
+    summaryEl.appendChild(allLink);
+  } else if (hasExtraShops && allShopsSelected) {
+    const superLink = el("button", "chart-scale-link", "Supermarkets only");
+    superLink.type = "button";
+    superLink.addEventListener("click", () => {
+      state.stores = new Set(superIds);
+      saveStores(state.country, state.stores);
+      render({ rebuildChart: true });
+    });
+    summaryEl.appendChild(superLink);
+  }
+
+  if (vm.canUsePpu) {
+    const axLink = el("button", "chart-scale-link", vm.meta.switchLabel);
+    axLink.type = "button";
+    axLink.addEventListener("click", () => {
+      if (state.tabs.has("na")) return;
+      state.axis = state.axis === "ppl" ? "ppu" : "ppl";
+      const nm = getAxisMeta(state.axis, state.country);
+      state.minPrice = nm.defaultMin;
+      state.maxPrice = nm.defaultMax;
+      render({ rebuildChart: true });
+    });
+    summaryEl.appendChild(axLink);
   }
 
   const mc = $("mobile-list-count");
@@ -731,20 +806,21 @@ function renderPresetsAndOfferControls(vm) {
     wrap.appendChild(btn);
   }
 
-  $("bonus-this-week-label").textContent = state.country === "gb" ? "Offers" : "Bonus (this week)";
-  for (const btn of document.querySelectorAll("#bonus-group .seg-btn")) {
-    const active = btn.dataset.bonus === state.bonusFilter;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-pressed", String(active));
+  const bonusGroup = $("bonus-group");
+  if (bonusGroup) {
+    bonusGroup.hidden = state.country === "gb";
+    for (const btn of bonusGroup.querySelectorAll(".seg-btn")) {
+      const active = btn.dataset.bonus === vm.bonusMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
   }
-  const nwBtn = $("bonus-next-week");
-  if (nwBtn) nwBtn.hidden = vm.nextWeekCount === 0 && state.bonusFilter !== "next_week";
 
   const nwBanner = $("next-week-banner");
-  if (state.bonusFilter === "next_week") {
-    const fromTxt = vm.nextWeekStart ? ` starting ${formatShortDate(vm.nextWeekStart)}` : "";
+  if (vm.bonusMode === "next_week") {
+    const fromTxt = vm.nextWeekStart ? ` from ${formatShortDate(vm.nextWeekStart)}` : "";
     $("next-week-banner-text").textContent =
-      `Previewing next week's offers${fromTxt}. These prices are not active yet.`;
+      `Previewing next week's Bonus prices${fromTxt} (Albert Heijn and Dirk; regular prices elsewhere).`;
     nwBanner.hidden = false;
   } else {
     nwBanner.hidden = true;
@@ -752,82 +828,82 @@ function renderPresetsAndOfferControls(vm) {
 }
 
 /* ============================================================
-   Table & Mobile Cards
+   Typed row/price models (rendered via sites/shared/render.js)
    ============================================================ */
-function dealPillInfo(bp) {
-  const pct = Math.round((1 - bp.price_eur / bp.price_was_eur) * 100);
-  if (bp.is_next_week_offer) {
-    return { cls: "bonus-pill", txt: `Next week −${pct}%`, extra: "" };
-  }
-  if (bp.store === "ah") {
-    return {
-      cls: "bonus-pill",
-      txt: `Bonus −${pct}%`,
-      extra: bp.is_online_only ? "Online only" : "",
-    };
-  }
-  if (bp.discount_desc && /clubcard|nectar|lidl plus/i.test(bp.discount_desc)) {
-    const tag = /clubcard/i.test(bp.discount_desc)
-      ? "Clubcard"
-      : /nectar/i.test(bp.discount_desc)
-        ? "Nectar"
-        : "Lidl Plus";
-    return { cls: "bonus-pill", txt: pct >= 5 ? `${tag} −${pct}%` : tag, extra: "" };
-  }
-  return { cls: "bonus-pill", txt: pct >= 5 ? `Offer −${pct}%` : "Offer", extra: "" };
+function beerOriginParts(b) {
+  const parts = [];
+  if (b.brewery) parts.push({ text: b.brewery });
+  if (b.abv != null) parts.push({ text: `${b.abv.toFixed(1)}%`, className: "origin-grape" });
+  return parts;
 }
 
-function appendPackBlock(td, bp, sym) {
-  const line = el("div", "price-line");
-  if (bp.price_was_eur) line.appendChild(el("span", "price-was", `${sym}${bp.price_was_eur.toFixed(2)}`));
-  line.appendChild(el("span", "price-main", `${sym}${bp.price_eur.toFixed(2)}`));
+function beerPriceModel(p, vm) {
+  const { bp } = p;
+  const sym = vm.symbol;
+  const suffix = vm.meta.suffix;
+  const cardMetric = vm.ax === "ppu" ? bp.card_per_unit : bp.card_per_litre;
+  const upcomingMetric = vm.ax === "ppu" ? bp.upcoming_per_unit : bp.upcoming_per_litre;
+  const hasWas = p.xWas != null && p.xWas > p.x + 0.005;
+  const pct = hasWas ? Math.round((1 - p.x / p.xWas) * 100) : null;
+  const offerWord = state.country === "gb" ? "Offer" : "Bonus";
 
-  const sub = el("div", "price-sub");
-  sub.appendChild(el("span", "price-note", bp.pack_label));
-  if (bp.price_was_eur) {
-    const pill = dealPillInfo(bp);
-    sub.appendChild(el("span", pill.cls, pill.txt));
-    if (pill.extra) sub.appendChild(el("span", "price-note", pill.extra));
-  } else if (bp.upcoming_bonus) {
-    sub.appendChild(
-      el("span", "price-note", `${sym}${bp.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(bp.upcoming_bonus.start_date)}`)
-    );
-  } else if (bp.multibuy) {
-    sub.appendChild(el("span", "neutral-tag", bp.multibuy.discount_desc));
+  let pillText = null;
+  if (hasWas) {
+    pillText = pct >= 5 ? `${offerWord} −${pct}%` : offerWord;
   }
-  td.append(line, sub);
-}
 
-function appendMobilePack(wrap, bp, sym) {
-  wrap.appendChild(el("span", "m-card-note", bp.pack_label));
-  if (bp.price_was_eur) {
-    const pill = dealPillInfo(bp);
-    wrap.append(
-      el("span", "price-was", `${sym}${bp.price_was_eur.toFixed(2)}`),
-      el("span", "price-main", `${sym}${bp.price_eur.toFixed(2)}`),
-      el("span", pill.cls, pill.txt)
-    );
-    if (pill.extra) wrap.appendChild(el("span", "m-card-note", pill.extra));
-  } else {
-    wrap.appendChild(el("span", "price-main", `${sym}${bp.price_eur.toFixed(2)}`));
-    if (bp.upcoming_bonus) {
-      wrap.appendChild(
-        el("span", "m-card-note", `${sym}${bp.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(bp.upcoming_bonus.start_date)}`)
-      );
-    } else if (bp.multibuy) {
-      wrap.appendChild(el("span", "neutral-tag", bp.multibuy.discount_desc));
+  const extraNote =
+    hasWas && bp.is_next_week_preview && bp.upcoming_bonus?.start_date
+      ? `From ${formatShortWeekday(bp.upcoming_bonus.start_date)}`
+      : hasWas && bp.is_online_only
+        ? "Online only"
+        : null;
+
+  let subNote = null;
+  if (!hasWas && !bp.multibuy) {
+    if (cardMetric != null && bp.card_label) {
+      subNote = `${sym}${cardMetric.toFixed(2)}${suffix} with ${bp.card_label}`;
+    } else if (upcomingMetric != null && bp.upcoming_bonus?.start_date) {
+      subNote = `${sym}${upcomingMetric.toFixed(2)}${suffix} from ${formatShortWeekday(bp.upcoming_bonus.start_date)}`;
     }
   }
+
+  return {
+    currency: sym,
+    price: p.x,
+    priceWas: hasWas ? p.xWas : null,
+    unitSuffix: suffix,
+    pillText,
+    extraNote,
+    multibuyDesc: !hasWas && bp.multibuy?.discount_desc ? bp.multibuy.discount_desc : null,
+    multibuyEffNote: null,
+    subNote,
+    sizeNote: bp.pack_label ? `${sym}${bp.price_eur.toFixed(2)} for ${bp.pack_label}` : null,
+  };
 }
 
+function beerOtherStores(p) {
+  return (p.otherStores || []).map((o) => ({
+    shortLabel: getStoreMeta(o.store).shortLabel,
+    price: o.price_eur,
+  }));
+}
+
+function beerBuyHtml(bp) {
+  const sm = getStoreMeta(bp.store);
+  const href = safeHttpUrl(bp.url);
+  if (!href) return `<div class="buy-cell"><span class="cell-muted">${escapeHtml(sm.shortLabel)}</span></div>`;
+  return `<div class="buy-cell"><a class="buy-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sm.shortLabel)} ↗</a></div>`;
+}
+
+/* ============================================================
+   Table & Mobile Cards
+   ============================================================ */
 function renderTableAndMobile(vm) {
   const tbody = $("beer-tbody");
   const mlist = $("mobile-list");
   const tableEl = $("beer-table");
   const empty = $("empty-state");
-  const sym = vm.symbol;
-  const metricKey = vm.ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
-  const previewNextWeek = state.bonusFilter === "next_week";
 
   tbody.textContent = "";
   mlist.textContent = "";
@@ -842,7 +918,7 @@ function renderTableAndMobile(vm) {
     const btn = $(id);
     if (!btn) continue;
     btn.classList.toggle("is-active", state.sortBy === "price");
-    btn.textContent = state.sortBy === "price" ? `${vm.meta.colLabel} ↑` : vm.meta.colLabel;
+    btn.textContent = state.sortBy === "price" ? "Price ↑" : "Price";
   }
 
   if (!vm.tableRows.length) {
@@ -850,13 +926,15 @@ function renderTableAndMobile(vm) {
     mlist.hidden = true;
     empty.hidden = false;
     const rangeTxt = formatRangePhrase(vm);
-    $("empty-msg").textContent =
-      countryNotice ||
-      (state.bonusFilter === "this_week"
-        ? `No top picks on offer in this range (${rangeTxt}).`
-        : state.bonusFilter === "next_week"
-          ? `No next-week offers in this range (${rangeTxt}).`
-          : `No top picks in this price range (${rangeTxt}).`);
+    if (countryNotice) {
+      $("empty-msg").textContent = countryNotice;
+    } else if (vm.dominatedBy) {
+      const dom = vm.dominatedBy;
+      $("empty-msg").textContent =
+        `No beer (${rangeTxt}) beats ${dom.b.display_name} (${getStoreMeta(dom.bp.store).label}, ${dom.y.toFixed(2)}★ at ${vm.meta.fmt(dom.x)}${vm.meta.suffix}).`;
+    } else {
+      $("empty-msg").textContent = `No top picks in this price range (${rangeTxt}).`;
+    }
     return;
   }
 
@@ -865,101 +943,71 @@ function renderTableAndMobile(vm) {
   empty.hidden = true;
 
   for (const p of vm.tableRows) {
-    const { b, bp, storeCount } = p;
+    const { b, bp, styleInfo } = p;
     const sm = getStoreMeta(bp.store);
-    const hlClass = state.selectedBid === b.bid ? "is-selected" : state.hoveredBid === b.bid ? "is-highlighted" : "";
-    const abvStr = b.abv != null ? `${b.abv.toFixed(1)}%` : "";
-
-    const otherShopBest = new Map();
-    for (const pk of b.packs || []) {
-      if (pk.store === bp.store || !state.stores.has(pk.store)) continue;
-      const rpk = resolvePackPricing(pk, b.abv, vm.todayNl, { previewNextWeek });
-      const val = rpk[metricKey];
-      if (val == null || val <= 0) continue;
-      if (!otherShopBest.has(pk.store) || val < otherShopBest.get(pk.store)) {
-        otherShopBest.set(pk.store, val);
-      }
-    }
-    const otherSorted = [...otherShopBest.entries()].sort((a, c) => a[1] - c[1]);
-    const alsoTxt =
-      otherSorted.length > 0
-        ? `also at ${otherSorted
-            .slice(0, 2)
-            .map(([sid, v]) => `${getStoreMeta(sid).shortLabel} ${vm.meta.fmt(v)}`)
-            .join(", ")}${otherSorted.length > 2 ? ` +${otherSorted.length - 2}` : ""}`
-        : "";
+    const hlClass =
+      state.selectedBid === b.bid ? "is-selected" : state.hoveredBid === b.bid ? "is-highlighted" : "";
+    const originParts = beerOriginParts(b);
+    const priceModel = beerPriceModel(p, vm);
+    const otherStores = beerOtherStores(p);
+    const buyHtml = beerBuyHtml(bp);
 
     const tr = el("tr", hlClass);
     tr.dataset.bid = String(b.bid);
+    tr.innerHTML = buildDesktopRowInnerHtml({
+      imageUrl: b.image_url,
+      title: b.display_name,
+      originParts,
+      styleLabel: styleInfo.label,
+      styleHasHint: Boolean(styleInfo.description),
+      storeLabel: sm.label,
+      otherStores,
+      currency: vm.symbol,
+      ratingText: b.rating.toFixed(2),
+      reviewsText: formatReviews(b.ratings_count),
+      priceModel,
+      buyHtml,
+    });
 
-    const tdBeer = document.createElement("td");
-    const beerId = el("div", "wine-id");
-    const info = el("div", "wine-id-text");
-    info.append(el("div", "wine-name", b.display_name), makeMetaRow([b.style, abvStr], "wine-origin"));
-    beerId.append(makeBottleThumb(b.image_url, b.display_name), info);
-    tdBeer.appendChild(beerId);
-
-    const tdStore = document.createElement("td");
-    tdStore.appendChild(el("div", "store-cell-main", sm.shortLabel));
-    if (alsoTxt) tdStore.appendChild(el("div", "store-also", alsoTxt));
-
-    const tdRating = el("td", "num");
-    const rMain = el("div", "rating-main", b.rating.toFixed(2));
-    rMain.appendChild(el("span", "rating-star", "★"));
-    tdRating.append(rMain, el("div", "rating-sub", formatReviews(b.ratings_count)));
-
-    const tdMetric = el("td", "num");
-    tdMetric.appendChild(el("div", "price-main", `${vm.meta.fmt(p.x)}${vm.meta.suffix}`));
-
-    const tdPack = el("td", "num");
-    appendPackBlock(tdPack, bp, sym);
-
-    const tdBuy = el("td", "num");
-    if (bp.url) {
-      const a = el("a", "buy-link", `${sm.shortLabel} ↗`);
-      a.href = bp.url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.addEventListener("click", (e) => e.stopPropagation());
-      tdBuy.appendChild(a);
+    const styleEl = tr.querySelector(".style-hint");
+    if (styleEl && styleInfo.description) {
+      styleEl.addEventListener("pointerenter", (e) => {
+        if (e.pointerType !== "touch") showStylePopover(styleEl, styleInfo.description);
+      });
+      styleEl.addEventListener("pointerleave", hideStylePopover);
+      styleEl.addEventListener("focus", () => showStylePopover(styleEl, styleInfo.description));
+      styleEl.addEventListener("blur", hideStylePopover);
+      styleEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        showStylePopover(styleEl, styleInfo.description);
+      });
     }
-
-    tr.append(tdBeer, tdStore, tdRating, tdMetric, tdPack, tdBuy);
-    tr.addEventListener("pointerenter", (ev) => { if (ev.pointerType === "mouse") setHoveredBid(b.bid); });
-    tr.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") setHoveredBid(null); });
+    tr.querySelector(".buy-link")?.addEventListener("click", (e) => e.stopPropagation());
+    tr.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType === "mouse") setHoveredBid(b.bid);
+    });
+    tr.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType === "mouse") setHoveredBid(null);
+    });
     tr.addEventListener("click", () => openDrawer(b, vm));
     tbody.appendChild(tr);
 
     const mr = el("article", `m-row${hlClass ? ` ${hlClass}` : ""}`);
     mr.dataset.bid = String(b.bid);
-
-    const headCol = document.createElement("div");
-    headCol.append(el("div", "wine-name", b.display_name), makeMetaRow([b.style, abvStr], "wine-origin"));
-
-    const right = el("div", "m-right");
-    const mrRating = el("div", "rating-main", b.rating.toFixed(2));
-    mrRating.appendChild(el("span", "rating-star", "★"));
-    right.append(mrRating, el("div", "rating-sub", `${vm.meta.fmt(p.x)}${vm.meta.suffix}`));
-
-    const metaRow = el("div", "m-meta");
-    metaRow.appendChild(el("span", "m-meta-shop", sm.shortLabel));
-    if (alsoTxt) metaRow.appendChild(el("span", "m-meta-also", alsoTxt));
-    metaRow.appendChild(el("span", "", `${formatReviewsShort(b.ratings_count)} reviews`));
-
-    const foot = el("div", "m-foot");
-    const priceWrap = el("div", "m-price-wrap");
-    appendMobilePack(priceWrap, bp, sym);
-    foot.appendChild(priceWrap);
-    if (bp.url) {
-      const ma = el("a", "buy-link", `${sm.shortLabel} ↗`);
-      ma.href = bp.url;
-      ma.target = "_blank";
-      ma.rel = "noopener noreferrer";
-      ma.addEventListener("click", (e) => e.stopPropagation());
-      foot.appendChild(ma);
-    }
-
-    mr.append(makeBottleThumb(b.image_url, b.display_name), headCol, right, metaRow, foot);
+    mr.innerHTML = buildMobileCardInnerHtml({
+      imageUrl: b.image_url,
+      title: b.display_name,
+      originParts,
+      styleLabel: styleInfo.label,
+      storeLabel: sm.label,
+      otherStores,
+      currency: vm.symbol,
+      ratingText: b.rating.toFixed(2),
+      reviewsShortText: `${formatReviewsShort(b.ratings_count)} reviews`,
+      priceModel,
+      buyHtml,
+    });
+    mr.querySelector(".buy-link")?.addEventListener("click", (e) => e.stopPropagation());
     mr.addEventListener("click", () => openDrawer(b, vm));
     mlist.appendChild(mr);
   }
@@ -976,6 +1024,7 @@ function openClusterSheet(items) {
   }
   state.clusterItems = items;
   const lead = items[0];
+  const offerWord = state.country === "gb" ? "Offer" : "Bonus";
   $("cluster-sheet-title").textContent =
     `${items.length} beers at ${lastVm.meta.fmt(lead.x)}${lastVm.meta.suffix} (${lead.y.toFixed(2)}★)`;
   const list = $("cluster-sheet-list");
@@ -984,23 +1033,17 @@ function openClusterSheet(items) {
     const sm = getStoreMeta(pt.bp.store);
     const btn = el("button", "cluster-item");
     btn.type = "button";
-    const info = el("div", "cluster-item-main");
-    info.append(
-      el("div", "search-item-title", pt.b.display_name),
-      makeMetaRow(
-        [sm.shortLabel, pt.bp.pack_label, `${pt.y.toFixed(2)}★ (${formatReviewsShort(pt.b.ratings_count)})`],
-        "search-item-sub"
-      )
-    );
-    const right = el("div", "search-item-right");
-    right.appendChild(el("div", "", `${lastVm.meta.fmt(pt.x)}${lastVm.meta.suffix}`));
-    if (pt.bp.price_was_eur) {
-      const pill = dealPillInfo(pt.bp);
-      const pillWrap = document.createElement("div");
-      pillWrap.appendChild(el("span", pill.cls, pill.txt));
-      right.appendChild(pillWrap);
-    }
-    btn.append(makeBottleThumb(pt.b.image_url, pt.b.display_name), info, right);
+    const hasWas = pt.xWas != null && pt.xWas > pt.x + 0.005;
+    const pct = hasWas ? Math.round((1 - pt.x / pt.xWas) * 100) : null;
+    const pillText = hasWas ? (pct >= 5 ? `${offerWord} −${pct}%` : offerWord) : null;
+    btn.innerHTML = buildClusterItemInnerHtml({
+      imageUrl: pt.b.image_url,
+      title: pt.b.display_name,
+      storeLabel: sm.label,
+      ratingSummary: `${pt.y.toFixed(2)}★ (${formatReviewsShort(pt.b.ratings_count)})`,
+      priceText: `${lastVm.meta.fmt(pt.x)}${lastVm.meta.suffix}`,
+      pillText,
+    });
     btn.addEventListener("click", () => {
       $("cluster-sheet-panel").hidden = true;
       state.clusterItems = null;
@@ -1012,99 +1055,180 @@ function openClusterSheet(items) {
   syncScrim();
 }
 
+function buildDrawerPriceText(best, vm) {
+  const sym = vm.symbol;
+  const suffix = vm.meta.suffix;
+  const metricKey = vm.ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
+  const wasMetricKey = vm.ax === "ppu" ? "was_per_unit" : "was_per_litre";
+  const cardMetricKey = vm.ax === "ppu" ? "card_per_unit" : "card_per_litre";
+  const upMetricKey = vm.ax === "ppu" ? "upcoming_per_unit" : "upcoming_per_litre";
+  const offerWord = state.country === "gb" ? "Offer" : "Bonus";
+
+  const x = best[metricKey];
+  if (x == null) return "—";
+  const xWas = best[wasMetricKey];
+  const xCard = best[cardMetricKey];
+  const xUp = best[upMetricKey];
+  const packSuffix = best.pack_label ? ` (${sym}${best.price_eur.toFixed(2)} for ${best.pack_label})` : "";
+
+  if (best.is_next_week_preview && xWas && best.upcoming_bonus?.start_date) {
+    return `${sym}${x.toFixed(2)}${suffix} ${offerWord} from ${formatShortWeekday(best.upcoming_bonus.start_date)} (regular ${sym}${xWas.toFixed(2)}${suffix})${packSuffix}`;
+  }
+  if (xWas && xWas > x + 0.005) {
+    const online = best.is_online_only ? ", online only" : "";
+    return `${sym}${x.toFixed(2)}${suffix} ${offerWord} (was ${sym}${xWas.toFixed(2)}${suffix}${online})${packSuffix}`;
+  }
+  if (best.multibuy?.discount_desc) {
+    return `${sym}${x.toFixed(2)}${suffix} (${best.multibuy.discount_desc})${packSuffix}`;
+  }
+  if (xCard && best.card_label) {
+    return `${sym}${x.toFixed(2)}${suffix} (${sym}${xCard.toFixed(2)}${suffix} with ${best.card_label})${packSuffix}`;
+  }
+  if (xUp && best.upcoming_bonus?.start_date) {
+    return `${sym}${x.toFixed(2)}${suffix} (${sym}${xUp.toFixed(2)}${suffix} from ${formatShortWeekday(best.upcoming_bonus.start_date)})${packSuffix}`;
+  }
+  return `${sym}${x.toFixed(2)}${suffix}${packSuffix}`;
+}
+
 function openDrawer(b, vm) {
   state.selectedBid = b.bid;
   const pt = vm.points.find((x) => x.b.bid === b.bid);
   const metricKey = vm.ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
-  const previewNextWeek = state.bonusFilter === "next_week";
   const sym = vm.symbol;
+  const offerWord = state.country === "gb" ? "Offer" : "Bonus";
 
-  const allResolved = (b.packs || [])
-    .map((pk) => resolvePackPricing(pk, b.abv, vm.todayNl, { previewNextWeek }))
+  const validPacks = (b.packs || []).filter((pk) => !isTapKegPack(pk));
+  const allResolved = validPacks
+    .map((pk) => resolvePackPricing(pk, b.abv, vm.todayNl, { bonusMode: vm.bonusMode }))
     .filter((pk) => pk[metricKey] != null && pk[metricKey] > 0)
     .sort((a, c) => a[metricKey] - c[metricKey] || a.price_eur - c.price_eur);
 
   const activeResolved = allResolved.filter((pk) => state.stores.has(pk.store));
   const otherResolved = allResolved.filter((pk) => !state.stores.has(pk.store));
   const displayPacks = [...activeResolved, ...otherResolved];
-  const best = activeResolved[0] || allResolved[0] || resolvePackPricing(b.packs[0], b.abv, vm.todayNl);
+  const best =
+    activeResolved[0] ||
+    allResolved[0] ||
+    resolvePackPricing(validPacks[0] || b.packs[0], b.abv, vm.todayNl, { bonusMode: vm.bonusMode });
   const bestStore = getStoreMeta(best.store);
+  const styleInfo = getStyleMeta(b.tab, b.style_group);
 
+  const placeholder = getBottlePlaceholder();
   const img = $("drawer-img");
-  img.src = safeHttpUrl(b.image_url) || getBottlePlaceholder();
-  img.alt = b.display_name;
+  img.referrerPolicy = "no-referrer";
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = placeholder;
+  };
+  img.src = safeHttpUrl(b.image_url) || placeholder;
+  img.alt = "";
   $("drawer-title").textContent = b.display_name;
 
   const subEl = $("drawer-sub");
-  subEl.textContent = "";
-  for (const part of [b.brewery, b.style]) {
-    if (part) subEl.appendChild(el("span", "", part));
+  subEl.innerHTML = buildOriginMetaHtml([
+    b.brewery ? { text: b.brewery } : null,
+    styleInfo.label && styleInfo.label !== "—" ? { text: styleInfo.label, className: "origin-grape" } : null,
+  ]);
+
+  let valueNote = "Not plotted on chart";
+  let altBeer = null;
+  if (pt) {
+    if (pt.inBand) {
+      valueNote = "Top pick for this price";
+    } else {
+      valueNote = `${pt.gap.toFixed(2)}★ below best beer at ${vm.meta.fmt(pt.x)}${vm.meta.suffix} (${pt.top.toFixed(2)}★)`;
+      altBeer = findBetterAlternative(pt, vm);
+    }
+  } else if (!state.stores.has(best.store)) {
+    valueNote = `Sold at ${bestStore.label} (currently unchecked in Shops)`;
   }
 
-  const kvWrap = $("drawer-kv");
-  kvWrap.textContent = "";
-  const abvVal = b.abv != null ? `${b.abv.toFixed(1)}%${b.ibu ? `, ${b.ibu} IBU` : ""}` : "—";
+  renderBetterAlt(
+    $("drawer-alt"),
+    altBeer
+      ? {
+          isCheaper: altBeer.x < pt.x,
+          title: altBeer.b.display_name,
+          storeShort: getStoreMeta(altBeer.bp.store).shortLabel,
+          priceText: `${vm.meta.fmt(altBeer.x)}${vm.meta.suffix}`,
+          ratingText: `${altBeer.y.toFixed(2)}★`,
+          onOpen: () => openDrawer(altBeer.b, vm),
+        }
+      : null
+  );
+
   const kvRows = [
     ["Untappd", `${b.rating.toFixed(2)}★ (${formatReviews(b.ratings_count)})`],
-    ["ABV", abvVal],
-    [vm.meta.title, best[metricKey] != null ? `${vm.meta.fmt(best[metricKey])}${vm.meta.suffix} (${bestStore.shortLabel})` : "—"],
-    [
-      "Value",
-      pt
-        ? pt.inBand
-          ? "Top pick for this price"
-          : `${pt.gap.toFixed(2)}★ below best beer at ${vm.meta.fmt(pt.x)}${vm.meta.suffix}`
-        : "—",
-    ],
+    ["Price", buildDrawerPriceText(best, vm)],
+    ["Value", valueNote],
+    ["Shop", bestStore.label],
   ];
-  for (const [k, v] of kvRows) {
-    const row = el("div", "kv-row");
-    row.append(el("span", "kv-label", k), el("span", "kv-val", v));
-    kvWrap.appendChild(row);
+  if (pt?.otherStores?.length) {
+    kvRows.push([
+      "Also at",
+      pt.otherStores.map((o) => `${getStoreMeta(o.store).label} ${sym}${o.price_eur.toFixed(2)}`).join(", "),
+    ]);
   }
+  if (best.pack_label) kvRows.push(["Pack size", best.pack_label]);
+  if (b.abv != null) kvRows.push(["ABV", `${b.abv.toFixed(1)}%`]);
+  if (b.ibu) kvRows.push(["IBU", String(b.ibu)]);
+  $("drawer-kv").innerHTML = buildDrawerKvHtml(kvRows);
 
-  $("drawer-packs-heading").textContent =
-    otherResolved.length > 0 && activeResolved.length > 0
-      ? "Packs in your shops (and other shops below)"
-      : "All packs across shops";
+  $("drawer-packs-heading").textContent = "All packs across shops";
+  $("drawer-col-metric").textContent = vm.meta.drawerColLabel;
 
-  $("drawer-col-metric").textContent = vm.meta.colLabel;
   const tbody = $("drawer-packs");
   tbody.textContent = "";
-  const baseVal = best[metricKey] || 1;
 
   for (const [idx, pk] of displayPacks.entries()) {
     const sm = getStoreMeta(pk.store);
     const isUnselected = !state.stores.has(pk.store);
-    const diff = idx > 0 ? Math.round((pk[metricKey] / baseVal - 1) * 100) : 0;
-    const note = pk.price_was_eur
-      ? ` (was ${sym}${pk.price_was_eur.toFixed(2)})`
-      : pk.upcoming_bonus
-        ? ` (${sym}${pk.upcoming_bonus.price_eur.toFixed(2)} ${formatShortWeekday(pk.upcoming_bonus.start_date)})`
-        : pk.multibuy
-          ? ` (${pk.multibuy.discount_desc})`
-          : "";
-
     const tr = el("tr", `${idx === 0 ? "is-best" : ""}${isUnselected ? " is-other-store" : ""}`.trim());
-    const tdStore = document.createElement("td");
-    const packText = `${sm.shortLabel}, ${pk.pack_label}`;
+
+    const tdShop = document.createElement("td");
     if (pk.url) {
-      const a = el("a", "buy-link", packText);
+      const a = el("a", "buy-link", sm.label);
       a.href = pk.url;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      tdStore.appendChild(a);
+      tdShop.appendChild(a);
     } else {
-      tdStore.appendChild(el("span", "", packText));
+      tdShop.textContent = sm.label;
     }
-    if (diff >= 5) tdStore.append(document.createTextNode(" "), el("span", "pack-diff", `+${diff}%`));
-    if (isUnselected) tdStore.append(document.createTextNode(" "), el("span", "pack-diff", "not in your shops"));
 
-    tr.append(
-      tdStore,
-      el("td", "num", `${sym}${pk.price_eur.toFixed(2)}${note}`),
-      el("td", "num", `${vm.meta.fmt(pk[metricKey])}${vm.meta.suffix}`)
-    );
+    const tdPack = el("td", "", pk.pack_label || "—");
+
+    const tdShelf = el("td", "num");
+    const shelfLine = el("div", "price-line");
+    if (pk.price_was_eur && pk.price_was_eur > pk.price_eur + 0.005) {
+      shelfLine.appendChild(el("span", "price-was", `${sym}${pk.price_was_eur.toFixed(2)}`));
+    }
+    shelfLine.appendChild(el("span", "", `${sym}${pk.price_eur.toFixed(2)}`));
+    tdShelf.appendChild(shelfLine);
+
+    if (pk.price_was_eur && pk.price_was_eur > pk.price_eur + 0.005) {
+      const pct = Math.round((1 - pk.price_eur / pk.price_was_eur) * 100);
+      const sub = el("div", "price-sub");
+      sub.appendChild(el("span", "bonus-pill", pct >= 5 ? `${offerWord} −${pct}%` : offerWord));
+      tdShelf.appendChild(sub);
+    } else if (pk.card_price_eur && pk.card_label) {
+      tdShelf.appendChild(el("div", "price-note", `${sym}${pk.card_price_eur.toFixed(2)} with ${pk.card_label}`));
+    } else if (pk.upcoming_bonus?.price_eur && pk.upcoming_bonus?.start_date) {
+      tdShelf.appendChild(
+        el(
+          "div",
+          "price-note",
+          `${sym}${pk.upcoming_bonus.price_eur.toFixed(2)} from ${formatShortWeekday(pk.upcoming_bonus.start_date)}`
+        )
+      );
+    } else if (pk.multibuy?.discount_desc) {
+      const sub = el("div", "price-sub");
+      sub.appendChild(el("span", "neutral-tag", pk.multibuy.discount_desc));
+      tdShelf.appendChild(sub);
+    }
+
+    const tdMetric = el("td", "num", `${vm.meta.fmt(pk[metricKey])}${vm.meta.suffix}`);
+    tr.append(tdShop, tdPack, tdShelf, tdMetric);
     tbody.appendChild(tr);
   }
 
@@ -1133,7 +1257,7 @@ function renderSearchList(container, query, { onPick, metaEl = null }) {
     if (metaEl) metaEl.textContent = "";
     return false;
   }
-  const hits = searchAllBeers(allBeers, q, state.stores, lastVm?.todayNl);
+  const hits = searchAllBeers(allBeers, q, state.stores, lastVm?.todayNl, state.bonusMode);
   if (metaEl) metaEl.textContent = hits.length ? `${hits.length} matches` : `No beers matched "${q}".`;
   if (!hits.length) {
     container.appendChild(el("div", "search-empty", `No beers matched "${q}".`));
@@ -1144,26 +1268,21 @@ function renderSearchList(container, query, { onPick, metaEl = null }) {
   const sym = getCurrencySymbol(state.country);
 
   for (const hit of hits) {
-    const { b, bp, inActive } = hit;
+    const { b, bp } = hit;
     const sm = getStoreMeta(bp?.store || "ah");
     const useAx = b.tab === "na" ? "eur_per_litre" : ax === "ppu" ? "eur_per_unit" : "eur_per_litre";
     const suf = b.tab === "na" ? "/L" : meta.suffix;
     const val = bp?.[useAx];
-    const abvStr = b.abv != null ? `${b.abv.toFixed(1)}%` : "";
 
     const btn = el("button", "search-item");
     btn.type = "button";
-    const left = document.createElement("div");
-    left.append(
-      el("div", "search-item-title", b.display_name),
-      makeMetaRow([b.style, abvStr, sm.shortLabel, inActive ? "" : "not in your shops"], "search-item-sub")
-    );
-    const right = el("div", "search-item-right");
-    right.append(
-      el("div", "", val != null ? `${sym}${val.toFixed(2)}${suf}` : "—"),
-      el("div", "search-item-sub", `${b.rating.toFixed(2)}★ (${formatReviewsShort(b.ratings_count)})`)
-    );
-    btn.append(left, right);
+    btn.innerHTML = buildSearchItemInnerHtml({
+      title: b.display_name,
+      primaryMeta: sm.label,
+      secondaryMeta: bp?.pack_label || "",
+      priceText: val != null ? `${sym}${val.toFixed(2)}${suf}` : "—",
+      ratingText: `${b.rating.toFixed(2)}★ (${formatReviewsShort(b.ratings_count)})`,
+    });
     btn.addEventListener("click", () => onPick(b));
     container.appendChild(btn);
   }
@@ -1207,13 +1326,11 @@ function render({ rebuildChart = true } = {}) {
   renderLegendAndSummary(vm);
   renderPresetsAndOfferControls(vm);
 
-  $("axis-title").textContent = vm.meta.title;
-  const sw = $("axis-switch-btn");
-  sw.hidden = !vm.canUsePpu;
-  sw.textContent = vm.meta.switchLabel;
   const defEl = $("axis-def");
-  defEl.textContent = vm.meta.definition;
-  defEl.hidden = !vm.meta.definition;
+  if (defEl) {
+    defEl.textContent = vm.meta.definition;
+    defEl.hidden = !vm.meta.definition;
+  }
 
   if (rebuildChart) chart.renderFull(vm, state);
   else chart.updateVisuals(state, vm);
@@ -1224,7 +1341,8 @@ function render({ rebuildChart = true } = {}) {
 async function loadCountryData(country) {
   state.country = country;
   state.stores = loadSavedStores(country);
-  state.bonusFilter = "all";
+  state.storePickerCleared = false;
+  state.bonusMode = "current";
   countryNotice = "";
   const nm = getAxisMeta(state.tabs.has("na") ? "ppl" : state.axis, country);
   state.minPrice = nm.defaultMin;
@@ -1238,7 +1356,9 @@ async function loadCountryData(country) {
     allBeers = json.beers || [];
     const present = new Set();
     for (const b of allBeers) {
-      for (const pk of b.packs || []) present.add(pk.store);
+      for (const pk of b.packs || []) {
+        if (!isTapKegPack(pk)) present.add(pk.store);
+      }
     }
     const valid = [...state.stores].filter((id) => present.has(id));
     if (!valid.length && present.size > 0) {
@@ -1273,26 +1393,17 @@ function wireEvents() {
     });
   }
 
-  $("axis-switch-btn").addEventListener("click", () => {
-    if (state.tabs.has("na")) return;
-    state.axis = state.axis === "ppl" ? "ppu" : "ppl";
-    const nm = getAxisMeta(state.axis, state.country);
-    state.minPrice = nm.defaultMin;
-    state.maxPrice = nm.defaultMax;
-    render({ rebuildChart: true });
-  });
-
   for (const btn of document.querySelectorAll("#bonus-group .seg-btn")) {
     btn.addEventListener("click", () => {
       const next = btn.dataset.bonus;
-      if (next === state.bonusFilter) return;
-      state.bonusFilter = next;
+      if (next === state.bonusMode) return;
+      state.bonusMode = next;
       render({ rebuildChart: true });
     });
   }
 
   $("next-week-exit-btn").addEventListener("click", () => {
-    state.bonusFilter = "all";
+    state.bonusMode = "current";
     render({ rebuildChart: true });
   });
 
@@ -1313,7 +1424,7 @@ function wireEvents() {
     if (!lastVm) return;
     state.minPrice = lastVm.minDom;
     state.maxPrice = lastVm.maxDom;
-    state.bonusFilter = "all";
+    state.bonusMode = "current";
     render({ rebuildChart: true });
   });
 
@@ -1344,9 +1455,11 @@ function wireEvents() {
         $("store-dropdown-panel").hidden = true;
         $("style-dropdown-btn").setAttribute("aria-expanded", "false");
         $("store-dropdown-btn").setAttribute("aria-expanded", "false");
+        state.storePickerCleared = false;
         syncScrim();
       }
     }
+    if (!e.target.closest(".style-hint")) hideStylePopover();
   });
 
   const dInput = $("desktop-search");
@@ -1420,11 +1533,19 @@ async function init() {
     options: {
       yAxisLabel: "Untappd rating ★",
       itemNoun: { singular: "beer", plural: "beers" },
+      ratingDecimals: 2,
+      getTitle: (p) => p.b.display_name,
+      getRatingsCount: (p) => p.b.ratings_count,
       getPrice: (p) => p.x,
+      getPriceWas: (p) => (p.xWas != null && p.xWas > p.x + 0.005 ? p.xWas : null),
       getRating: (p) => p.y,
+      getFrontierRating: (p) => p.top,
+      getOtherStores: (p) => p.otherStores,
+      isNextWeekPreview: (p) => Boolean(p.bp.is_next_week_preview),
+      getMultibuyDesc: (p) => p.bp.multibuy?.discount_desc || null,
+      getOfferWord: (vm) => (vm.country === "gb" ? "Offer" : "Bonus"),
       getKey: (p) => String(p.b.bid),
       getFrontierPrice: (f) => f.x,
-      getFrontierRating: (f) => f.y,
       getDetailKey: (st) => (st?.selectedBid ? String(st.selectedBid) : null),
       getPriceWindow: (st) => {
         const minUnbounded = lastVm && st.minPrice <= lastVm.minDom + 0.02;
@@ -1434,8 +1555,8 @@ async function init() {
           max: maxUnbounded ? null : st.maxPrice,
         };
       },
-      getBonusMode: (st) => st?.bonusFilter || "all",
-      isOffer: (p) => Boolean(p.bp.is_bonus || p.bp.is_next_week_offer),
+      getBonusMode: (st) => st?.bonusMode || "current",
+      isOffer: (p) => Boolean(p.bp.is_bonus || p.bp.is_next_week_preview),
       formatPrice: (val, _cur, vm) => `${vm.meta.fmt(val)}${vm.meta.suffix}`,
       formatHandleLabel: (val, _cur, vm) => vm.meta.fmtHandle(val),
       formatMinUnboundedLabel: (_cur, minP, vm) => vm.meta.fmtHandle(minP),
@@ -1448,61 +1569,6 @@ async function init() {
       getCandidateTicks: (vm) => vm.meta.ticks,
       formatStoreShort: (p) => getStoreMeta(p.bp.store).shortLabel,
       getStoreShortLabel: (id) => getStoreMeta(id).shortLabel,
-      formatClusterTooltip: (cluster, { vm }) => {
-        const { items, isListed } = cluster;
-        if (items.length === 1) {
-          const p = items[0].w;
-          const sm = getStoreMeta(p.bp.store);
-          const status = isListed
-            ? p.bp.is_next_week_offer && p.bp.price_was_eur
-              ? `Next week's offer (regular ${vm.symbol}${p.bp.price_was_eur.toFixed(2)})`
-              : p.bp.is_bonus && p.bp.price_was_eur
-                ? `${p.bp.store === "ah" ? "Bonus deal" : "Offer"} (was ${vm.symbol}${p.bp.price_was_eur.toFixed(2)})`
-                : "Top pick for this price"
-            : "Top pick (outside range)";
-          const abv = p.b.abv != null ? `<span>${p.b.abv.toFixed(1)}%</span>` : "";
-          return `
-            <div class="tt-title">${escapeHtml(p.b.display_name)}</div>
-            <div class="tt-meta meta-row">
-              <span>${escapeHtml(sm.shortLabel)}</span>
-              <span>${escapeHtml(vm.meta.fmt(p.x))}${escapeHtml(vm.meta.suffix)}</span>
-              <span>${p.y.toFixed(2)}★ (${escapeHtml(formatReviewsShort(p.b.ratings_count))})</span>
-              ${abv}
-            </div>
-            <div class="tt-meta">${escapeHtml(p.bp.pack_label)} ${escapeHtml(vm.symbol)}${p.bp.price_eur.toFixed(2)}</div>
-            <div class="tt-meta">${escapeHtml(status)}</div>
-          `;
-        }
-        const lead = items[0].w;
-        const lines = items
-          .slice(0, 4)
-          .map((it) => {
-            const p = it.w;
-            const sm = getStoreMeta(p.bp.store);
-            const tag = it.isBonus ? `<span class="tt-bonus">${state.country === "gb" ? "Offer" : "Bonus"}</span>` : "";
-            return `<div class="tt-meta meta-row"><span>${escapeHtml(p.b.display_name)}</span><span>${escapeHtml(sm.shortLabel)}</span><span>${escapeHtml(vm.meta.fmt(p.x))}${escapeHtml(vm.meta.suffix)}</span>${tag}</div>`;
-          })
-          .join("");
-        const more = items.length > 4 ? `<div class="tt-meta">+${items.length - 4} more</div>` : "";
-        return `
-          <div class="tt-title meta-row"><span>${items.length} beers</span><span>${escapeHtml(vm.meta.fmt(lead.x))}${escapeHtml(vm.meta.suffix)}</span><span>${lead.y.toFixed(2)}★</span></div>
-          ${lines}
-          ${more}
-        `;
-      },
-      formatLowerTooltip: (pt, { vm }) => {
-        const p = pt.w;
-        const sm = getStoreMeta(p.bp.store);
-        return `
-          <div class="tt-title">${escapeHtml(p.b.display_name)}</div>
-          <div class="tt-meta meta-row">
-            <span>${escapeHtml(sm.shortLabel)}</span>
-            <span>${escapeHtml(vm.meta.fmt(p.x))}${escapeHtml(vm.meta.suffix)}</span>
-            <span>${p.y.toFixed(2)}★ (${escapeHtml(formatReviewsShort(p.b.ratings_count))})</span>
-          </div>
-          <div class="tt-meta">${p.gap.toFixed(2)}★ below best beer at ${escapeHtml(vm.meta.fmt(p.x))}${escapeHtml(vm.meta.suffix)} (${p.top.toFixed(2)}★)</div>
-        `;
-      },
     },
   });
   wireEvents();

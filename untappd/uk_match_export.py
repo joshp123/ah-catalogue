@@ -30,7 +30,18 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from export_beerculator import atomic_write_json, classify_beer, clean_display_name, format_pack_label, pack_bucket
+from export_beerculator import (
+    assert_clean_export,
+    atomic_write_json,
+    classify_beer,
+    clean_brewery_name,
+    clean_display_name,
+    clean_text_separators,
+    format_pack_label,
+    is_tap_keg,
+    pack_bucket,
+    resolve_multipack,
+)
 from match_stores import build_store_queries, norm_text, score_candidate, upsert_untappd_beer
 from untappd_sync import SCHEMA as BASE_SCHEMA, algolia_batch, utcnow
 
@@ -60,7 +71,30 @@ UK_EXPLICIT_BIDS: list[tuple[re.Pattern[str], int, str]] = [
     (re.compile(r"\bmadr[ií]\b(?!.*(?:0\.0|zero|limon))", re.I), 4220038, "uk_madri_4_6"),
     (re.compile(r"\bleffe\s+blond(?:e)?\b(?!.*(?:0\.0|zero|alcohol[- ]?free))", re.I), 6184921, "uk_leffe_blonde_6_0"),
     (re.compile(r"\bbudweiser\b(?!.*(?:budvar|zero|0\.0|alcohol[- ]?free))", re.I), 4672242, "uk_budweiser_4_5"),
+    (re.compile(r"\bblack\s+sheep\b(?!.*(?:milk\s+stout|golden|riggwelter|best\s+bitter|respire|0\.0|zero))", re.I), 23059, "uk_black_sheep_ale"),
+    (re.compile(r"\btribute\b(?!.*(?:extra|0\.0|zero))", re.I), 5512, "uk_st_austell_tribute"),
+    (re.compile(r"\bbrewdog\s+lost\b(?!.*(?:0\.0|zero))", re.I), 2593729, "uk_brewdog_lost_lager"),
 ]
+
+# Canonical BID remaps applied on export so duplicate/wrong cached UK DB matches merge cleanly.
+UK_CANONICAL_BID_REMAP: dict[int, int] = {
+    4139257: 2593729,  # BrewDog Lost -> BrewDog Lost Lager
+}
+UK_SKU_BID_OVERRIDES: dict[tuple[str, str], int] = {
+    ("asda_uk", "628702"): 23059,     # Asda Black Sheep Ale (not White Pony 10.1% Imperial Stout)
+    ("ms_uk", "60073090"): 5512,      # M&S St Austell Tribute (not US Big Storm 6.0% Pale Ale)
+}
+
+
+def detect_uk_loyalty_label(discount_desc: str | None) -> str | None:
+    dd = discount_desc or ""
+    if re.search(r"clubcard", dd, re.I):
+        return "Clubcard"
+    if re.search(r"nectar", dd, re.I):
+        return "Nectar"
+    if re.search(r"lidl\s+plus", dd, re.I):
+        return "Lidl Plus"
+    return None
 
 # Continental beers sold in UK supermarkets as UK-cut / UK-brewed-under-licence versions
 # with NO dedicated UK Untappd entry -> explicitly unrated (bumped off chart).
@@ -338,6 +372,7 @@ def run_match_and_export(
             store_sku_stats[st][m["match_status"]] += 1
             continue
         bid = int(m["bid"])
+        bid = UK_SKU_BID_OVERRIDES.get((st, sku), UK_CANONICAL_BID_REMAP.get(bid, bid))
         ub = ubeers.get(bid)
         if not ub:
             store_sku_stats[st]["unmatched"] += 1
@@ -348,16 +383,41 @@ def run_match_and_export(
             store_sku_stats[st]["no_volume"] += 1
             continue
 
+        pc, uml, vol_l = resolve_multipack(
+            int(item.get("pack_count") or 1),
+            int(item["unit_ml"]) if item.get("unit_ml") else None,
+            vol_l,
+            title=item.get("title") or "",
+            url=item.get("product_url") or "",
+            country="gb",
+        )
+        if is_tap_keg(item.get("title") or "", item.get("product_url") or "", item.get("category") or "", pc, uml):
+            store_sku_stats[st]["excluded_keg"] += 1
+            continue
+
         regular_gbp = float(item.get("regular_price_gbp") or price_gbp)
         was_gbp = float(item["price_was_gbp"]) if item.get("price_was_gbp") else None
-        is_offer = bool(item.get("is_offer")) and bool(was_gbp and was_gbp > price_gbp)
+        raw_desc = clean_text_separators(item.get("discount_desc"))
+        loyalty_label = detect_uk_loyalty_label(raw_desc)
+
+        card_price_gbp = None
+        card_label = None
+        if loyalty_label and price_gbp < regular_gbp - 0.001:
+            # Follow Wine: shelf price is the headline; loyalty card price sits as a note underneath
+            card_price_gbp = round(price_gbp, 2)
+            card_label = loyalty_label
+            shelf_gbp = round(regular_gbp, 2)
+            was_out = None
+            is_offer = False
+        else:
+            shelf_gbp = round(price_gbp, 2)
+            is_offer = bool(item.get("is_offer")) and bool(was_gbp and was_gbp > shelf_gbp + 0.001)
+            was_out = round(was_gbp, 2) if is_offer else None
 
         abv = float(ub["beer_abv"] or item.get("abv") or 0)
         units = round(vol_l * abv, 3) if abv > 0.55 else 0.0
-        ppu = round(price_gbp / units, 3) if units > 0 else None
-        ppl = round(price_gbp / vol_l, 2)
-        pc = int(item.get("pack_count") or 1)
-        uml = int(item["unit_ml"]) if item.get("unit_ml") else None
+        ppu = round(shelf_gbp / units, 3) if units > 0 else None
+        ppl = round(shelf_gbp / vol_l, 2)
         store_sku_stats[st]["matched"] += 1
 
         by_bid[bid].append(
@@ -369,12 +429,14 @@ def run_match_and_export(
                 "unit_ml": uml,
                 "pack_bucket": pack_bucket(pc, vol_l),
                 "volume_l": vol_l,
-                "price_eur": round(price_gbp, 2),
+                "price_eur": shelf_gbp,
                 "regular_price_eur": round(regular_gbp, 2),
-                "price_was_eur": round(was_gbp, 2) if is_offer else None,
+                "price_was_eur": was_out,
+                "card_price_eur": card_price_gbp,
+                "card_label": card_label,
                 "is_bonus": is_offer,
                 "is_online_only": st == "ocado_uk",
-                "discount_desc": item.get("discount_desc"),
+                "discount_desc": raw_desc,
                 "bonus_start_date": None,
                 "bonus_end_date": None,
                 "multibuy": None,
@@ -421,7 +483,7 @@ def run_match_and_export(
                 "tab": tab,
                 "style_group": style_group,
                 "name": ub["beer_name"],
-                "brewery": ub["brewery_name"],
+                "brewery": clean_brewery_name(ub["brewery_name"]),
                 "display_name": display_name,
                 "style": ub["type_name"],
                 "abv": abv,
@@ -444,12 +506,33 @@ def run_match_and_export(
         by_pub_bid = {int(b["bid"]): b for b in beers}
         preserved_stores: set[str] = set()
         for pb in prev_data.get("beers") or []:
-            carry_packs = [pk for pk in (pb.get("packs") or []) if pk.get("store") not in fresh_stores]
+            raw_carry = [pk for pk in (pb.get("packs") or []) if pk.get("store") not in fresh_stores]
+            carry_packs = []
+            for pk in raw_carry:
+                cpk = dict(pk)
+                c_vol = float(cpk.get("volume_l") or 0)
+                c_pc, c_uml, c_vol = resolve_multipack(
+                    int(cpk.get("pack_count") or 1),
+                    int(cpk["unit_ml"]) if cpk.get("unit_ml") else None,
+                    c_vol,
+                    title=pb.get("display_name") or "",
+                    url=cpk.get("url") or "",
+                    country="gb",
+                )
+                if is_tap_keg(pb.get("display_name") or "", cpk.get("url") or "", "", c_pc, c_uml):
+                    continue
+                cpk["pack_count"] = c_pc
+                cpk["unit_ml"] = c_uml
+                cpk["volume_l"] = c_vol
+                cpk["pack_label"] = format_pack_label(c_pc, c_uml, cpk.get("pack_label"))
+                cpk["pack_bucket"] = pack_bucket(c_pc, c_vol)
+                cpk["discount_desc"] = clean_text_separators(cpk.get("discount_desc"))
+                carry_packs.append(cpk)
             if not carry_packs:
                 continue
             for pk in carry_packs:
                 preserved_stores.add(pk["store"])
-            pbid = int(pb["bid"])
+            pbid = UK_CANONICAL_BID_REMAP.get(int(pb["bid"]), int(pb["bid"]))
             if pbid in by_pub_bid:
                 cur = by_pub_bid[pbid]
                 cur["packs"].extend(carry_packs)
@@ -457,6 +540,9 @@ def run_match_and_export(
                 cur["stores"] = sorted({p["store"] for p in cur["packs"]})
             else:
                 copy_b = dict(pb)
+                copy_b["bid"] = pbid
+                copy_b["brewery"] = clean_brewery_name(copy_b.get("brewery"))
+                copy_b["display_name"] = clean_display_name(copy_b.get("name") or copy_b.get("display_name") or "", copy_b["brewery"])
                 copy_b["packs"] = sorted(carry_packs, key=lambda p: (p["eur_per_litre"], p["price_eur"], p["store"]))
                 copy_b["stores"] = sorted({p["store"] for p in copy_b["packs"]})
                 by_pub_bid[pbid] = copy_b
@@ -469,6 +555,7 @@ def run_match_and_export(
                 for st in b["stores"]:
                     store_beer_counts[st] += 1
 
+    assert_clean_export(beers)
     generated_at = utcnow()
     today_uk = london_today()
     summary = {

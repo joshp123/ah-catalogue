@@ -107,7 +107,6 @@ HANOS_BEER_FACETS: list[tuple[str, str]] = [
 DIRK_BIER_WEBGROUP_ID = 49
 DIRK_BIER_SUBGROUPS: dict[int, str] = {
     261: "Alcoholvrij bier",
-    262: "Bier (vaatjes)",
     263: "Pilsener",
     264: "Radler",
     265: "Zwaar",
@@ -280,12 +279,16 @@ def parse_beer_pack(size: str | None, title: str | None = None) -> tuple[int, in
             break
 
     if best_single is not None:
-        # Check if title/size specifies pack count like "6-pack", "sixpack", or "4 pack" alongside a unit volume
+        # Check if title/size specifies pack count like "6-pack", "sixpack", or "4 pack"
         m_cnt = re.search(r"\b(\d+)\s*[-]?\s*(?:pack|stuks|flesjes|blikken|flessen)\b", combined)
         word_cnt = 6 if "sixpack" in combined else (4 if "fourpack" in combined else (12 if "twelvepack" in combined else 0))
         cnt = int(m_cnt.group(1)) if m_cnt else word_cnt
-        if 2 <= cnt <= 36 and best_single <= 750:
-            return cnt, best_single, round(cnt * best_single / 1000.0, 4)
+        if 2 <= cnt <= 36:
+            if best_single <= 750:
+                return cnt, best_single, round(cnt * best_single / 1000.0, 4)
+            cand_uml = int(round(best_single / cnt))
+            if 200 <= cand_uml <= 660 and abs(cand_uml * cnt - best_single) <= max(20, cnt * 2):
+                return cnt, cand_uml, round(cnt * cand_uml / 1000.0, 4)
         return 1, best_single, round(best_single / 1000.0, 4)
 
     return 1, None, None
@@ -972,7 +975,7 @@ def parse_hanos_beer_pack(hit: dict[str, Any]) -> tuple[int, int | None, float |
     except ValueError:
         num_units = 0.0
 
-    is_keg = any(k in f"{pu} {title.lower()}" for k in ("fust", "keg", "tankbier", "blade", "david", "keykeg"))
+    is_keg = any(k in f"{pu} {title.lower()}" for k in ("fust", "keg", "tapvat", "vaatje", "perfectdraft", "tankbier", "blade", "david", "keykeg"))
 
     # Case/crate/tray sold per N fles/blik/stuks/pak (e.g. "per krat 24 fles", "per tray 4 pak" + "SIXPACK 50CL")
     if cu in ("fles", "blik", "stuks", "pak"):
@@ -997,13 +1000,13 @@ def parse_hanos_beer_pack(hit: dict[str, Any]) -> tuple[int, int | None, float |
         mult = 10.0 if cu == "centiliter" else (1.0 if cu == "milliliter" else 1000.0)
         total_ml = int(round(num_units * mult))
         vol_l = round(total_ml / 1000.0, 4)
-        if vol_l >= 10.0:
+        if vol_l >= 4.0:
             is_keg = True
         return 1, total_ml, vol_l, is_keg
 
     norm_pu = pu.replace("centiliter", "cl").replace("milliliter", "ml").replace("liter", "l")
     pc, uml, vol_l = parse_beer_pack(norm_pu, norm_title)
-    if vol_l and vol_l >= 10.0 and pc == 1:
+    if vol_l and vol_l >= 4.0 and pc == 1:
         is_keg = True
     return pc, uml, vol_l, is_keg
 

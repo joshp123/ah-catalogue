@@ -7,9 +7,9 @@
   <title>Beerculator: Dutch supermarket beers rated on Untappd</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1c12'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23e5a024'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles/fonts.css" />
-  <link rel="stylesheet" href="./shared/base.css?v=5" />
-  <link rel="stylesheet" href="./styles/tokens.css?v=5" />
-  <link rel="stylesheet" href="./styles/beer.css?v=5" />
+  <link rel="stylesheet" href="./shared/base.css?v=6" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=6" />
+  <link rel="stylesheet" href="./styles/beer.css?v=6" />
 </head>
 <body data-beer-tab="beer">
 
@@ -98,7 +98,10 @@
           aria-controls="style-dropdown-panel"
         >
           <span class="picker-trigger-label" id="style-dropdown-label">Classic styles</span>
-          <span class="picker-caret" aria-hidden="true">▾</span>
+          <span class="picker-trigger-right">
+            <span class="picker-trigger-count" id="style-dropdown-count">0</span>
+            <span class="picker-caret" aria-hidden="true">▾</span>
+          </span>
         </button>
         <div class="store-dropdown-panel style-dropdown-panel" id="style-dropdown-panel" role="dialog" aria-label="Choose beer style" hidden></div>
       </div>
@@ -114,7 +117,10 @@
           aria-controls="store-dropdown-panel"
         >
           <span class="picker-trigger-label" id="store-dropdown-label">Supermarkets</span>
-          <span class="picker-caret" aria-hidden="true">▾</span>
+          <span class="picker-trigger-right">
+            <span class="picker-trigger-count" id="store-dropdown-count">0</span>
+            <span class="picker-caret" aria-hidden="true">▾</span>
+          </span>
         </button>
         <div class="store-dropdown-panel" id="store-dropdown-panel" role="dialog" aria-label="Choose shops" hidden></div>
       </div>
@@ -142,27 +148,20 @@
         />
       </div>
 
-      <div class="axis-caption">
-        <div class="axis-title-row">
-          <span class="axis-title" id="axis-title">Price per litre</span>
-          <button type="button" class="axis-switch-link" id="axis-switch-btn">Compare €/unit</button>
-        </div>
-        <div class="axis-def" id="axis-def" hidden></div>
-      </div>
+      <div class="axis-def" id="axis-def" hidden></div>
 
       <div class="window-strip" id="window-strip">
         <div class="window-row-price" id="window-row-price">
           <div class="seg-group preset-group" id="preset-group" role="group" aria-label="Price range"></div>
         </div>
 
-        <div class="seg-group bonus-group" id="bonus-group" role="group" aria-label="Offers filter">
-          <button type="button" class="seg-btn active" id="bonus-all" data-bonus="all" aria-pressed="true">All</button>
-          <button type="button" class="seg-btn" id="bonus-this-week" data-bonus="this_week" aria-pressed="false">
+        <div class="seg-group bonus-group" id="bonus-group" role="group" aria-label="Bonus week">
+          <button type="button" class="seg-btn active" id="bonus-this-week" data-bonus="current" aria-pressed="true">
             <span class="bonus-dot" aria-hidden="true"></span>
-            <span id="bonus-this-week-label">Bonus (this week)</span>
+            <span>This week's Bonus</span>
           </button>
           <button type="button" class="seg-btn" id="bonus-next-week" data-bonus="next_week" aria-pressed="false">
-            <span>Bonus (next week)</span>
+            <span>Next week's Bonus</span>
           </button>
         </div>
       </div>
@@ -173,36 +172,36 @@
       <button type="button" class="btn-quiet" id="next-week-exit-btn">Back to this week</button>
     </aside>
 
-    <!-- Zone 3: Top-value beer table + mobile cards -->
+    <!-- Zone 3: Top-value beer table + mobile cards (1:1 columns with Albert Wine) -->
     <main class="table-wrap">
       <div class="mobile-list-head" id="mobile-list-head">
         <span class="mobile-list-count" id="mobile-list-count"></span>
         <div class="mobile-sort" role="group" aria-label="Sort beers">
           <button type="button" class="sort-btn is-active" id="mobile-sort-rating" data-sort="rating">Untappd ↓</button>
-          <button type="button" class="sort-btn" id="mobile-sort-price" data-sort="price">Price / litre</button>
+          <button type="button" class="sort-btn" id="mobile-sort-price" data-sort="price">Price</button>
         </div>
       </div>
 
       <table class="wine-table" id="beer-table" aria-label="Top picks in your price range">
         <colgroup>
-          <col class="c-beer" />
-          <col class="c-shop" />
-          <col class="c-rating" />
-          <col class="c-metric" />
-          <col class="c-pack" />
-          <col class="c-link" />
+          <col class="c-wine" />
+          <col class="c-taste" />
+          <col class="c-store" />
+          <col class="c-vivino" />
+          <col class="c-price" />
+          <col class="c-action" />
         </colgroup>
         <thead>
           <tr>
             <th>Beer</th>
+            <th>Style</th>
             <th>Shop</th>
             <th class="num">
               <button type="button" class="sort-btn is-active" id="sort-rating" data-sort="rating">Untappd ↓</button>
             </th>
             <th class="num">
-              <button type="button" class="sort-btn" id="sort-price" data-sort="price">Price / litre</button>
+              <button type="button" class="sort-btn" id="sort-price" data-sort="price">Price</button>
             </th>
-            <th class="num">Pack</th>
             <th class="num">Link</th>
           </tr>
         </thead>
@@ -255,6 +254,9 @@
     <div class="search-overlay-list" id="mobile-search-results"></div>
   </div>
 
+  <!-- Shared floating hover/focus tooltip for style descriptions on desktop -->
+  <div class="style-popover" id="style-popover" role="tooltip" hidden></div>
+
   <!-- Beer detail slide-over drawer (desktop) / bottom sheet (mobile) -->
   <div class="drawer" id="detail-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
     <div class="drawer-head">
@@ -270,6 +272,7 @@
       <button type="button" class="btn-quiet" id="drawer-close" aria-label="Close details">Close</button>
     </div>
 
+    <div class="drawer-alt" id="drawer-alt" hidden></div>
     <div class="drawer-kv" id="drawer-kv"></div>
 
     <div class="drawer-packs-wrap">
@@ -277,9 +280,10 @@
       <table class="pack-table">
         <thead>
           <tr>
-            <th>Shop &amp; pack</th>
+            <th>Shop</th>
+            <th>Pack</th>
             <th class="num">Shelf</th>
-            <th class="num" id="drawer-col-metric">Price / litre</th>
+            <th class="num" id="drawer-col-metric">Per litre</th>
           </tr>
         </thead>
         <tbody id="drawer-packs"></tbody>
@@ -294,6 +298,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/app.js?v=5"></script>
+  <script type="module" src="./src/app.js?v=6"></script>
 </body>
 </html>

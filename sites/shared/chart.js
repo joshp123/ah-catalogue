@@ -299,13 +299,22 @@ export function createBandChart({
   function defaultClusterTooltipHtml(cluster, h) {
     const { isListed, items } = cluster;
     const { currency, bonusMode, itemNoun, vm } = h;
+    const ratingDecimals = opts.ratingDecimals ?? 1;
+    const getTitle = opts.getTitle || ((w) => w.title);
+    const getRatingsCount = opts.getRatingsCount || ((w) => w.ratings_count);
+    const getPriceWas = opts.getPriceWas || ((w) => w.price_was_eur);
+    const getOtherStores = opts.getOtherStores || ((w) => w.otherStores);
+    const isNextWeekPreview = opts.isNextWeekPreview || ((w) => Boolean(w.is_next_week_preview));
+    const getMultibuyDesc = opts.getMultibuyDesc || ((w) => w.multibuy_desc);
+    const offerWord = opts.getOfferWord ? opts.getOfferWord(vm) : "Bonus";
 
     if (items.length === 1) {
       const w = items[0].w;
+      const others = getOtherStores(w);
       const otherLine =
-        w.otherStores && w.otherStores.length
+        others && others.length
           ? `<div class="tt-meta">Also at ${escapeHtml(
-              w.otherStores
+              others
                 .map(
                   (o) =>
                     `${opts.getStoreShortLabel(o.store)} ${opts.formatPrice(o.price_eur, currency, vm)}`
@@ -313,29 +322,31 @@ export function createBandChart({
                 .join(", ")
             )}</div>`
           : "";
+      const wasVal = getPriceWas(w);
+      const mbDesc = getMultibuyDesc(w);
       const status = isListed
-        ? w.is_next_week_preview
-          ? `Next week's Bonus (regular ${opts.formatPrice(w.price_was_eur, currency, vm)})`
-          : w.price_was_eur
-            ? `Bonus deal (was ${opts.formatPrice(w.price_was_eur, currency, vm)})`
-            : w.multibuy_desc
-              ? `Multi-buy: ${w.multibuy_desc}`
+        ? isNextWeekPreview(w) && wasVal != null
+          ? `Next week's ${offerWord} (regular ${opts.formatPrice(wasVal, currency, vm)})`
+          : wasVal != null
+            ? `${offerWord} deal (was ${opts.formatPrice(wasVal, currency, vm)})`
+            : mbDesc
+              ? `Multi-buy: ${mbDesc}`
               : "Top pick for this price"
         : !w.inPriceWindow
           ? "Top pick (outside your price filter)"
           : bonusMode === "this_week"
             ? "Top pick (regular price)"
-            : "Top pick (no next-week Bonus)";
+            : `Top pick (no next-week ${offerWord})`;
       const priceVal = opts.getPrice(w);
       const priceStr = w.is_non_standard_size
         ? `${opts.formatPrice(priceVal, currency, vm)}/750 ml (${opts.formatPrice(w.checkout_price_eur, currency, vm)} for ${w.size_badge})`
         : opts.formatPrice(priceVal, currency, vm);
       return `
-        <div class="tt-title">${escapeHtml(w.title)}</div>
+        <div class="tt-title">${escapeHtml(getTitle(w))}</div>
         <div class="tt-meta meta-row">
           <span>${escapeHtml(opts.formatStoreShort(w))}</span>
           <span>${escapeHtml(priceStr)}</span>
-          <span>${opts.getRating(w).toFixed(1)}★ (${escapeHtml(formatReviewsShort(w.ratings_count))})</span>
+          <span>${opts.getRating(w).toFixed(ratingDecimals)}★ (${escapeHtml(formatReviewsShort(getRatingsCount(w)))})</span>
         </div>
         ${otherLine}
         <div class="tt-meta">${escapeHtml(status)}</div>
@@ -346,14 +357,14 @@ export function createBandChart({
     const previewLines = items
       .slice(0, 4)
       .map((it) => {
-        const bonusSpan = it.isBonus ? `<span class="tt-bonus">Bonus</span>` : "";
-        return `<div class="tt-meta meta-row"><span>${escapeHtml(it.w.title)}</span><span>${escapeHtml(opts.formatStoreShort(it.w))}</span><span>${escapeHtml(opts.formatPrice(opts.getPrice(it.w), currency, vm))}</span>${bonusSpan}</div>`;
+        const bonusSpan = it.isBonus ? `<span class="tt-bonus">${escapeHtml(offerWord)}</span>` : "";
+        return `<div class="tt-meta meta-row"><span>${escapeHtml(getTitle(it.w))}</span><span>${escapeHtml(opts.formatStoreShort(it.w))}</span><span>${escapeHtml(opts.formatPrice(opts.getPrice(it.w), currency, vm))}</span>${bonusSpan}</div>`;
       })
       .join("");
     const moreLine =
       items.length > 4 ? `<div class="tt-meta">+${items.length - 4} more</div>` : "";
     return `
-      <div class="tt-title meta-row"><span>${items.length} ${escapeHtml(itemNoun.plural)}</span><span>${escapeHtml(opts.formatPrice(opts.getPrice(lead), currency, vm))}</span><span>${opts.getRating(lead).toFixed(1)}★</span></div>
+      <div class="tt-title meta-row"><span>${items.length} ${escapeHtml(itemNoun.plural)}</span><span>${escapeHtml(opts.formatPrice(opts.getPrice(lead), currency, vm))}</span><span>${opts.getRating(lead).toFixed(ratingDecimals)}★</span></div>
       ${previewLines}
       ${moreLine}
     `;
@@ -362,18 +373,22 @@ export function createBandChart({
   function defaultLowerTooltipHtml(pt, h) {
     const { w } = pt;
     const { currency, itemNoun, vm } = h;
+    const ratingDecimals = opts.ratingDecimals ?? 1;
+    const getTitle = opts.getTitle || ((x) => x.title);
+    const getRatingsCount = opts.getRatingsCount || ((x) => x.ratings_count);
+    const getFrontierRating = opts.getFrontierRating || ((x) => x.frontierRating ?? x.top);
     const priceVal = opts.getPrice(w);
     const priceStr = w.is_non_standard_size
       ? `${opts.formatPrice(priceVal, currency, vm)}/750 ml (${opts.formatPrice(w.checkout_price_eur, currency, vm)} for ${w.size_badge})`
       : opts.formatPrice(priceVal, currency, vm);
     return `
-      <div class="tt-title">${escapeHtml(w.title)}</div>
+      <div class="tt-title">${escapeHtml(getTitle(w))}</div>
       <div class="tt-meta meta-row">
         <span>${escapeHtml(opts.formatStoreShort(w))}</span>
         <span>${escapeHtml(priceStr)}</span>
-        <span>${opts.getRating(w).toFixed(1)}★ (${escapeHtml(formatReviewsShort(w.ratings_count))})</span>
+        <span>${opts.getRating(w).toFixed(ratingDecimals)}★ (${escapeHtml(formatReviewsShort(getRatingsCount(w)))})</span>
       </div>
-      <div class="tt-meta">${w.gap.toFixed(1)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${w.frontierRating.toFixed(1)}★)</div>
+      <div class="tt-meta">${w.gap.toFixed(ratingDecimals)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${getFrontierRating(w).toFixed(ratingDecimals)}★)</div>
     `;
   }
 
