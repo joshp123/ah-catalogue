@@ -1190,6 +1190,13 @@ function renderDetailDrawer(vm) {
   if (vmPoint) {
     if (vmPoint.inBand) {
       valueNote = "Top pick for this price";
+    } else if (
+      vm.minTopPickRating != null &&
+      w.rating < vm.minTopPickRating &&
+      (vmPoint.frontierRating <= 0 || vmPoint.gap <= 0.15 + 1e-9)
+    ) {
+      valueNote = `Below ${vm.minTopPickRating.toFixed(1)}★ top-pick minimum`;
+      altBottle = findBetterAlternative(vmPoint, vm);
     } else {
       valueNote = `${vmPoint.gap.toFixed(1)}★ below best wine at €${w.price_eur.toFixed(2)} (${vmPoint.frontierRating.toFixed(1)}★)`;
       altBottle = findBetterAlternative(vmPoint, vm);

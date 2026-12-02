@@ -43,14 +43,16 @@ from common import (  # noqa: E402
     utcnow,
 )
 from dirk_sync import (  # noqa: E402
-    DRANKEN_DEPARTMENT_ID,
-    OFFER_FIELDS as DIRK_OFFER_FIELDS,
     PRODUCT_ASSORTMENT_FIELDS as DIRK_PRODUCT_FIELDS,
+    SECTION_OFFER_FIELDS as DIRK_SECTION_OFFER_FIELDS,
     build_dirk_image_url,
-    clean_dirk_sign,
     dirk_graphql,
     discover_dirk_config,
     effective_offer_dates as dirk_effective_dates,
+    extract_offer_sign as dirk_extract_offer_sign,
+    index_upcoming_section_offers as dirk_index_upcoming_offers,
+    next_dirk_week_date,
+    select_product_offer as dirk_select_product_offer,
 )
 from jumbo_sync import (  # noqa: E402
     JUMBO_WEB_BASE,
@@ -331,6 +333,8 @@ def is_non_beer_noise(title: str, category: str = "") -> bool:
 def fetch_dirk_beers(store_id: int | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     gateway, api_key, default_store_id = discover_dirk_config()
     sid = store_id if store_id is not None else default_store_id
+    today_nl = amsterdam_today()
+    next_week_iso = next_dirk_week_date(today_nl)
 
     parts = [
         f"bier: listWebGroupProducts(webGroupId: {DIRK_BIER_WEBGROUP_ID}) {{ productAssortment(storeId: {sid}) {{ {DIRK_PRODUCT_FIELDS} }} }}"
@@ -339,9 +343,7 @@ def fetch_dirk_beers(store_id: int | None = None) -> tuple[list[dict[str, Any]],
         parts.append(
             f"wsg_{wsg_id}: listWebSubGroupProducts(webSubGroupId: {wsg_id}) {{ productAssortment(storeId: {sid}) {{ productId }} }}"
         )
-    parts.append(
-        f"offers: listOffers(department: {DRANKEN_DEPARTMENT_ID}, store: {sid}) {{ currentOffers {{ {DIRK_OFFER_FIELDS} }} upcomingOffers {{ {DIRK_OFFER_FIELDS} }} }}"
-    )
+    parts.append(f'next_offers: offersBySection(date: "{next_week_iso}") {{ {DIRK_SECTION_OFFER_FIELDS} }}')
     data = dirk_graphql(gateway, api_key, "{\n" + "\n".join(parts) + "\n}")
 
     subgroups_by_pid: dict[int, list[str]] = {}
@@ -358,34 +360,9 @@ def fetch_dirk_beers(store_id: int | None = None) -> tuple[list[dict[str, Any]],
         if item and item.get("productId") is not None:
             products_by_pid[int(item["productId"])] = item
 
-    offers_block = data.get("offers") or {}
-    upcoming_by_pid: dict[int, dict[str, Any]] = {}
-    for offer in offers_block.get("upcomingOffers") or []:
-        if not offer:
-            continue
-        offer_price = float(offer.get("offerPrice") or 0)
-        start_d, end_d = dirk_effective_dates(offer, offer.get("startDate"), offer.get("endDate"))
-        sign = clean_dirk_sign(offer.get("textPriceSign"))
-        for p in offer.get("products") or []:
-            if not p or p.get("productId") is None:
-                continue
-            pid = int(p["productId"])
-            p_offer = float(p.get("offerPrice") or 0) or offer_price
-            if p_offer <= 0:
-                continue
-            p_norm = float(p.get("normalPrice") or offer.get("normalPrice") or 0) or None
-            is_mb, min_qty, eff_unit = parse_multibuy_mechanic(sign, p_norm)
-            upcoming_by_pid[pid] = {
-                "price_eur": round(p_offer, 2),
-                "start_date": start_d,
-                "end_date": end_d,
-                "discount_desc": sign or "ACTIE",
-                "is_multibuy": is_mb,
-                "min_qualifying_qty": min_qty,
-                "multibuy_effective_unit_eur": eff_unit,
-            }
-
-    today_nl = amsterdam_today()
+    upcoming_by_pid, upcoming_offers_count = dirk_index_upcoming_offers(
+        data.get("next_offers"), today_nl
+    )
     records: list[dict[str, Any]] = []
     for pid in sorted(products_by_pid):
         item = products_by_pid[pid]
@@ -405,8 +382,8 @@ def fetch_dirk_beers(store_id: int | None = None) -> tuple[list[dict[str, Any]],
         regular_price = round(normal_price if normal_price > 0 else raw_offer_price, 2)
         has_drop = raw_offer_price > 0 and raw_offer_price < regular_price
 
-        po = item.get("productOffer")
-        sign = clean_dirk_sign(po.get("textPriceSign")) if po else None
+        po = dirk_select_product_offer(item, today_nl)
+        sign = dirk_extract_offer_sign(po)
         start_d, end_d = dirk_effective_dates(po, item.get("startDate"), item.get("endDate"))
         is_future = bool(start_d and start_d > today_nl)
         is_expired = bool(end_d and end_d < today_nl)
@@ -490,7 +467,12 @@ def fetch_dirk_beers(store_id: int | None = None) -> tuple[list[dict[str, Any]],
             }
         )
 
-    return records, {"store_id": sid, "count": len(records)}
+    return records, {
+        "store_id": sid,
+        "count": len(records),
+        "next_week_query_date": next_week_iso,
+        "upcoming_offers_count": upcoming_offers_count,
+    }
 
 
 # ---- 2. Jumbo ---------------------------------------------------------------

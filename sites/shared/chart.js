@@ -377,18 +377,30 @@ export function createBandChart({
     const getTitle = opts.getTitle || ((x) => x.title);
     const getRatingsCount = opts.getRatingsCount || ((x) => x.ratings_count);
     const frontierVal = w.frontierRating ?? w.top ?? 0;
+    const ratingVal = opts.getRating(w);
+    const minTopPick = vm?.minTopPickRating ?? null;
+    const bandEps = vm?.bandEps ?? opts.bandEps;
+    const belowFloorNote =
+      minTopPick != null &&
+      ratingVal < minTopPick &&
+      (frontierVal <= 0 || w.gap <= bandEps + 1e-9);
     const priceVal = opts.getPrice(w);
     const priceStr = w.is_non_standard_size
       ? `${opts.formatPrice(priceVal, currency, vm)}/750 ml (${opts.formatPrice(w.checkout_price_eur, currency, vm)} for ${w.size_badge})`
       : opts.formatPrice(priceVal, currency, vm);
+    const gapLine = belowFloorNote
+      ? `Below ${minTopPick.toFixed(1)}★ top-pick minimum`
+      : frontierVal <= 0
+        ? `Lower rated ${escapeHtml(itemNoun.singular)}`
+        : `${w.gap.toFixed(ratingDecimals)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${frontierVal.toFixed(ratingDecimals)}★)`;
     return `
       <div class="tt-title">${escapeHtml(getTitle(w))}</div>
       <div class="tt-meta meta-row">
         <span>${escapeHtml(opts.formatStoreShort(w))}</span>
         <span>${escapeHtml(priceStr)}</span>
-        <span>${opts.getRating(w).toFixed(ratingDecimals)}★ (${escapeHtml(formatReviewsShort(getRatingsCount(w)))})</span>
+        <span>${ratingVal.toFixed(ratingDecimals)}★ (${escapeHtml(formatReviewsShort(getRatingsCount(w)))})</span>
       </div>
-      <div class="tt-meta">${w.gap.toFixed(ratingDecimals)}★ below best ${escapeHtml(itemNoun.singular)} at this price (${frontierVal.toFixed(ratingDecimals)}★)</div>
+      <div class="tt-meta">${gapLine}</div>
     `;
   }
 
@@ -932,7 +944,8 @@ export function createBandChart({
             ? xOf(opts.getFrontierPrice(vm.frontier[i + 1]))
             : W - pad.right;
         const yTop = yOf(fRating);
-        const yBot = yOf(Math.max(minR, fRating - bandEps));
+        const bandFloor = vm.minTopPickRating != null ? Math.max(minR, vm.minTopPickRating) : minR;
+        const yBot = yOf(Math.max(bandFloor, fRating - bandEps));
 
         if (x2 > x1 + 0.2) {
           bandGroup.appendChild(

@@ -861,6 +861,7 @@ export function computeViewModel(state, todayNl = getAmsterdamToday()) {
     axisMinRating,
     axisMinClamped,
     axisMaxRating,
+    minTopPickRating: MIN_TOP_PICK_RATING,
     effMin,
     effMax,
     isUnboundedMin,

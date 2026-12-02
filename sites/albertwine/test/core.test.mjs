@@ -256,6 +256,10 @@ test("Rating floor (>= 3.5★): a 2.6★ cheapest bottle is never marked a top p
   assert.equal(vm.tableRows.some((r) => r.rating < MIN_TOP_PICK_RATING), false);
   assert.equal(vm.tableRows.length, 1);
   assert.equal(vm.tableRows[0].sku, "ah:1");
+  assert.equal(vm.minTopPickRating, MIN_TOP_PICK_RATING);
+  const cheapPoint = vm.universe.find((p) => p.sku === "aldi:1");
+  assert.equal(cheapPoint.inBand, false);
+  assert.equal(cheapPoint.frontierRating, 0);
   // Y-axis clamps cleanly at 2.8★ with axisMinClamped=true for rare <2.8★ outliers
   assert.equal(vm.axisMinRating, 2.8);
   assert.equal(vm.axisMinClamped, true);
