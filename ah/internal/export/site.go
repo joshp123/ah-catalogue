@@ -17,6 +17,7 @@ import (
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 	"github.com/joshp123/ah-catalogue/ah/internal/pack"
+	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
 var epochTime = time.Date(2014, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -343,9 +344,10 @@ const (
 )
 
 // ExportSite builds the public bundle and, when PersonalOut is set, the private one.
-func ExportSite(db *sql.DB, opts Options) (*PublicBundle, *PersonalBundle, error) {
+func ExportSite(st *store.Store, opts Options) (*PublicBundle, *PersonalBundle, error) {
 	todayISO := opts.Today.Format("2006-01-02")
 	todayDay, _ := dayFromISO(todayISO)
+	db := st.DB
 
 	// The bundle says its prices are today's. When the nightly sync has stopped, keep the previous
 	// export, so that its age shows.
@@ -364,6 +366,9 @@ func ExportSite(db *sql.DB, opts Options) (*PublicBundle, *PersonalBundle, error
 	items, bySKU, err := loadLiveCatalog(db, todayISO)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := st.UpdateHistory(); err != nil {
+		return nil, nil, fmt.Errorf("update price history: %w", err)
 	}
 	hist, err := loadHistory(db, todayDay)
 	if err != nil {

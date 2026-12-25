@@ -3,10 +3,6 @@ package export
 import (
 	"database/sql"
 	"fmt"
-
-	"google.golang.org/protobuf/proto"
-
-	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 )
 
 // history is what each product used to cost, per SKU and in date order.
@@ -133,101 +129,54 @@ func (h *history) addImportedSizes(db *sql.DB) error {
 	return rows.Err()
 }
 
-// seenProduct is the part of one stored product payload that history needs.
-type seenProduct struct {
-	cents      int
-	size       string
-	offerCents int
-	offerFrom  string
-	offerUntil string
-}
-
 func (h *history) addOwnScans(db *sql.DB, today int) error {
-	seen, err := loadPayloads(db)
-	if err != nil {
+	var firstScan string
+	if err := db.QueryRow(`SELECT COALESCE(MIN(first_day), '') FROM price_history`).Scan(&firstScan); err != nil {
 		return err
 	}
 	rows, err := db.Query(`
-		SELECT o.sku, substr(f.fetched_at, 1, 10), o.rev
-		FROM observation o
-		JOIN fetch f ON f.id = o.fetch_id
-		JOIN finish s ON s.scan_id = f.scan_id AND s.outcome = 'accepted'
-		WHERE o.result = 'found'
-		ORDER BY o.sku, f.id
+		SELECT sku, first_day, last_day, price_cents, size, offer_cents, offer_from, offer_until
+		FROM price_history ORDER BY sku, first_day
 	`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	var firstScan sql.NullString
-	firstOwn := make(map[int64]string)
-	size := make(map[int64]string)
+	var prevSKU int64
+	var prevSize string
 	for rows.Next() {
-		var sku, rev int64
-		var date string
-		if err := rows.Scan(&sku, &date, &rev); err != nil {
+		var sku int64
+		var first, last, packSize, offerFrom, offerUntil string
+		var cents, offerCents int
+		if err := rows.Scan(&sku, &first, &last, &cents, &packSize, &offerCents, &offerFrom, &offerUntil); err != nil {
 			return err
 		}
-		if !firstScan.Valid || date < firstScan.String {
-			firstScan = sql.NullString{String: date, Valid: true}
+		if sku != prevSKU {
+			prevSKU, prevSize = sku, ""
+			if h.firstSeen[sku] == "" && first > firstScan {
+				h.firstSeen[sku] = first
+			}
 		}
-		if firstOwn[sku] == "" {
-			firstOwn[sku] = date
+		from, _ := dayFromISO(first)
+		until, _ := dayFromISO(last)
+		if n := len(h.prices[sku]); n > 0 {
+			from = max(from, h.prices[sku][n-1][1]+1)
 		}
-		day, _ := dayFromISO(date)
-		p := seen[rev]
-		if n := len(h.prices[sku]); p.cents > 0 && (n == 0 || day > h.prices[sku][n-1][1]) {
-			h.prices[sku] = appendMerged(h.prices[sku], day, day, p.cents)
+		if cents > 0 && from <= until {
+			h.prices[sku] = appendMerged(h.prices[sku], from, until, cents)
 		}
-		if old := size[sku]; old != "" && p.size != "" && old != p.size {
-			h.sizes = append(h.sizes, rawSizeRow{SKU: sku, ChangedDate: date, OldSize: old, NewSize: p.size, PriceAtChangeCents: p.cents})
+		if packSize != "" {
+			if prevSize != "" && prevSize != packSize {
+				h.sizes = append(h.sizes, rawSizeRow{SKU: sku, ChangedDate: first, OldSize: prevSize, NewSize: packSize, PriceAtChangeCents: cents})
+			}
+			prevSize = packSize
 		}
-		if p.size != "" {
-			size[sku] = p.size
-		}
-		if p.offerCents > 0 {
-			h.addOffer(sku, p.offerFrom, p.offerUntil, p.offerCents, today)
-		}
-	}
-	for sku, date := range firstOwn {
-		if h.firstSeen[sku] == "" && date > firstScan.String {
-			h.firstSeen[sku] = date
+		if offerCents > 0 {
+			h.addOffer(sku, offerFrom, offerUntil, offerCents, today)
 		}
 	}
 	return rows.Err()
-}
-
-func loadPayloads(db *sql.DB) (map[int64]seenProduct, error) {
-	rows, err := db.Query(`SELECT rev, proto_bytes FROM payload`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[int64]seenProduct)
-	for rows.Next() {
-		var rev int64
-		var raw sql.RawBytes
-		if err := rows.Scan(&rev, &raw); err != nil {
-			return nil, err
-		}
-		var snap ahv1.ProductSnapshot
-		if err := proto.Unmarshal(raw, &snap); err != nil {
-			return nil, fmt.Errorf("payload %d: %w", rev, err)
-		}
-		price := snap.GetPrice()
-		p := seenProduct{cents: int(price.GetWasCents()), size: snap.GetPack().GetSalesUnitSize()}
-		if p.cents <= 0 {
-			p.cents = int(price.GetNowCents())
-		}
-		d := price.GetDiscount()
-		open := d.GetEligibility() == ahv1.PromoEligibility_PROMO_ELIGIBILITY_PUBLIC || d.GetEligibility() == ahv1.PromoEligibility_PROMO_ELIGIBILITY_ONLINE_ONLY
-		if eff := int(d.GetEffectiveUnitPriceCents()); open && eff > 0 && eff < p.cents {
-			p.offerCents, p.offerFrom, p.offerUntil = eff, d.GetBonusStartDate(), d.GetBonusEndDate()
-		}
-		out[rev] = p
-	}
-	return out, rows.Err()
 }
 
 // addOffer adds one Bonus period, unless it has yet to start, ended over a year ago, or the

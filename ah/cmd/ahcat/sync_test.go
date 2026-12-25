@@ -167,7 +167,7 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 		"products":[{"id":7,"name":"MELK","quantity":2.5,"amount":{"amount":5.45}}]}]}`, day(-200)+"T12:00:00")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pub, personal, err := export.ExportSite(st.DB, export.Options{Today: now, POSReceiptsJSON: receipts, PersonalOut: filepath.Join(filepath.Dir(db), "personal.json")})
+	pub, personal, err := export.ExportSite(st, export.Options{Today: now, POSReceiptsJSON: receipts, PersonalOut: filepath.Join(filepath.Dir(db), "personal.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 		t.Errorf("karnemelk: new %v, first seen %q", karnemelk.IsNew, karnemelk.FirstSeen)
 	}
 
-	if _, _, err := export.ExportSite(st.DB, export.Options{Today: now.AddDate(0, 0, 2)}); err == nil {
+	if _, _, err := export.ExportSite(st, export.Options{Today: now.AddDate(0, 0, 2)}); err == nil {
 		t.Error("two days without a sync, and the old prices were exported as today's")
 	}
 }

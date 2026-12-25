@@ -127,6 +127,22 @@ CREATE TABLE IF NOT EXISTS product_current (
   active INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
+-- What the accepted scans say about prices: a row per stretch of days on which a product's price, pack
+-- size and Bonus stayed the same. UpdateHistory derives it from the scans, so it can be emptied and refilled.
+CREATE TABLE IF NOT EXISTS price_history (
+  sku INTEGER NOT NULL,
+  first_day TEXT NOT NULL,
+  last_day TEXT NOT NULL,
+  scan_id INTEGER NOT NULL,
+  rev INTEGER NOT NULL,
+  price_cents INTEGER NOT NULL,
+  size TEXT NOT NULL,
+  offer_cents INTEGER NOT NULL,
+  offer_from TEXT NOT NULL,
+  offer_until TEXT NOT NULL,
+  PRIMARY KEY (sku, first_day)
+) STRICT, WITHOUT ROWID;
+
 CREATE INDEX IF NOT EXISTS idx_pc_active_shop ON product_current (active, shop_type, channel_state);
 CREATE INDEX IF NOT EXISTS idx_pc_category ON product_current (category);
 CREATE INDEX IF NOT EXISTS idx_pc_brand ON product_current (brand);
@@ -613,7 +629,13 @@ func (s *Store) FinishScan(scanID int64, outcome string, uniqueSKUs, newPayloads
 
 // LatestRevsForScan returns the last payload rev recorded for each SKU found in the scan.
 func (s *Store) LatestRevsForScan(scanID int64) (map[int64]int64, error) {
-	rows, err := s.DB.Query(`
+	return latestRevs(s.DB, scanID)
+}
+
+func latestRevs(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, scanID int64) (map[int64]int64, error) {
+	rows, err := db.Query(`
 		SELECT o.sku, o.rev
 		FROM observation o
 		JOIN fetch f ON f.id = o.fetch_id

@@ -581,7 +581,7 @@ func runExportSite(dbPath string, opts export.Options) error {
 		return err
 	}
 	defer st.Close()
-	pub, pers, err := export.ExportSite(st.DB, opts)
+	pub, pers, err := export.ExportSite(st, opts)
 	if err != nil {
 		return err
 	}
