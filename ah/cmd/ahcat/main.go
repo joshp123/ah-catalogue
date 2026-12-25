@@ -28,10 +28,8 @@ import (
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
-// Pacing of the nightly sync, so that AH doesn't block it.
+// Pacing of the image downloads, so that AH doesn't block them.
 const (
-	graphQLDelay = 400 * time.Millisecond
-	restDelay    = 150 * time.Millisecond
 	imageDelay   = time.Second / 8
 	imageWorkers = 4
 )
@@ -75,8 +73,11 @@ func main() {
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		imagesDir := fs.String("images-dir", defaultImages, "Local images directory")
+		// The nightly job on the host passes both delays. Removing either flag would stop it.
+		delayMs := fs.Int("delay-ms", 400, "Delay between GraphQL pages (ms)")
+		restDelayMs := fs.Int("rest-delay-ms", 150, "Delay between REST v2 Bonus pages (ms)")
 		_ = fs.Parse(args)
-		if err = runSyncCatalog(ctx, *dbPath); err == nil {
+		if err = runSyncCatalog(ctx, *dbPath, time.Duration(*delayMs)*time.Millisecond, time.Duration(*restDelayMs)*time.Millisecond); err == nil {
 			err = runSyncImages(ctx, *dbPath, *imagesDir)
 		}
 
@@ -150,7 +151,7 @@ func main() {
 	}
 }
 
-func runSyncCatalog(ctx context.Context, dbPath string) error {
+func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay time.Duration) error {
 	lock, err := acquireLock(filepath.Join(filepath.Dir(dbPath), ".sync.lock"))
 	if err != nil {
 		if !errors.Is(err, syscall.EWOULDBLOCK) {

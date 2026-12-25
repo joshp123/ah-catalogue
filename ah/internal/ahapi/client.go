@@ -483,7 +483,7 @@ type BonusEnrichment struct {
 	StructuredLabels       []*ahv1.StructuredDiscountLabel
 }
 
-// getREST fetches one AH REST v2 URL, retrying network errors and server errors.
+// getREST fetches one AH REST v2 URL, retrying network errors, server errors and an expired token.
 func (c *Client) getREST(ctx context.Context, u string) (body []byte, status int, err error) {
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
@@ -493,7 +493,7 @@ func (c *Client) getREST(ctx context.Context, u string) (body []byte, status int
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
 		}
-		tok, tokErr := c.ensureToken(ctx, false)
+		tok, tokErr := c.ensureToken(ctx, status == http.StatusUnauthorized)
 		if tokErr != nil {
 			return nil, 0, tokErr
 		}
@@ -517,7 +517,7 @@ func (c *Client) getREST(ctx context.Context, u string) (body []byte, status int
 		if status == http.StatusForbidden || status == http.StatusTooManyRequests {
 			return nil, status, fmt.Errorf("%w on REST v2 (HTTP %d)", ErrRateLimited, status)
 		}
-		if err == nil && status < 500 {
+		if err == nil && status < 500 && status != http.StatusUnauthorized {
 			return body, status, nil
 		}
 	}

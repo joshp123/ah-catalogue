@@ -20,19 +20,23 @@ import (
 
 // fakeAH answers the three AH endpoints and the image host from memory.
 type fakeAH struct {
-	products   []string // GraphQL product objects, as JSON
-	totalFound int
-	bonus      string // REST products array, as JSON
-	restStatus int
+	products          []string // GraphQL product objects, as JSON
+	totalFound        int
+	bonus             string // REST products array, as JSON
+	restStatus        int
+	expireAfterSearch bool // the token stops working once the search is done
+	expired           bool
 }
 
 func (f *fakeAH) RoundTrip(req *http.Request) (*http.Response, error) {
 	status, body := http.StatusOK, ""
 	switch {
 	case strings.Contains(req.URL.Path, "/auth/token"):
+		f.expired = false
 		body = `{"access_token":"t","expires_in":3600}`
 	case req.URL.Path == "/graphql":
 		query, _ := io.ReadAll(req.Body)
+		f.expired = f.expireAfterSearch
 		if strings.Contains(string(query), "BatchVerify") {
 			body = `{"data":{}}`
 		} else {
@@ -40,6 +44,9 @@ func (f *fakeAH) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	case strings.Contains(req.URL.Path, "/product/search/v2"):
 		status = f.restStatus
+		if f.expired {
+			status = http.StatusUnauthorized
+		}
 		body = fmt.Sprintf(`{"page":{"totalPages":1},"products":%s}`, f.bonus)
 	case strings.Contains(req.URL.Path, "/dam/product/"):
 		body = "\x89PNG\r\n\x1a\n"
@@ -73,7 +80,7 @@ func TestSyncFailsAndKeepsLastCatalogueWhenAHIsIncomplete(t *testing.T) {
 	useFakeAH(t, ah)
 	ctx := context.Background()
 
-	if err := runSyncCatalog(ctx, db); err != nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := runSyncImages(ctx, db, filepath.Join(dir, "images")); err != nil {
@@ -82,16 +89,21 @@ func TestSyncFailsAndKeepsLastCatalogueWhenAHIsIncomplete(t *testing.T) {
 
 	ah.products = []string{product(1, "AH Melk", 0.50, 1.19)}
 	ah.restStatus = http.StatusNotFound
-	if err := runSyncCatalog(ctx, db); err == nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err == nil {
 		t.Error("sync without Bonus dates succeeded")
 	}
 	ah.restStatus = http.StatusOK
 	ah.totalFound = 22000
-	if err := runSyncCatalog(ctx, db); err == nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err == nil {
 		t.Error("sync that saw 1 of 22000 products succeeded")
 	}
+	ah.products, ah.totalFound = []string{product(1, "AH Melk", 1.19, 1.19)}, 1
+	ah.expireAfterSearch = true
+	if err := runSyncCatalog(ctx, db, 0, 0); err != nil {
+		t.Errorf("sync did not renew its token during the Bonus dates: %v", err)
+	}
 	ah.products, ah.totalFound = nil, 0
-	if err := runSyncCatalog(ctx, db); err == nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err == nil {
 		t.Error("sync succeeded when the search returned nothing")
 	}
 
@@ -119,7 +131,7 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 	now := time.Now()
 	day := func(n int) string { return now.AddDate(0, 0, n).UTC().Format("2006-01-02") }
 
-	if err := runSyncCatalog(ctx, db); err != nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	st, err := store.Open(db)
@@ -140,7 +152,7 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 	ah.products = []string{product(1, "AH Melk", 0.99, 1.29), product(2, "AH Karnemelk", 1.49, 1.49)}
 	ah.totalFound = 2
 	ah.bonus = fmt.Sprintf(`[{"webshopId":1,"isBonus":true,"bonusStartDate":%q,"bonusEndDate":%q}]`, day(0), day(6))
-	if err := runSyncCatalog(ctx, db); err != nil {
+	if err := runSyncCatalog(ctx, db, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 
