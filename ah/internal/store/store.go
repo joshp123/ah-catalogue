@@ -187,17 +187,6 @@ CREATE TABLE IF NOT EXISTS images (
 ) STRICT;
 
 -- Separate external historical backfill tables (never mixed into primary AH observations).
-CREATE TABLE IF NOT EXISTS external_import_run (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source TEXT NOT NULL,
-  started_at TEXT NOT NULL,
-  finished_at TEXT,
-  status TEXT NOT NULL,
-  files_processed INTEGER NOT NULL DEFAULT 0,
-  rows_inserted INTEGER NOT NULL DEFAULT 0,
-  detail TEXT
-) STRICT;
-
 CREATE TABLE IF NOT EXISTS external_price_intervals (
   source TEXT NOT NULL,
   sku INTEGER NOT NULL,
@@ -648,7 +637,7 @@ func (s *Store) LatestRevsForScan(scanID int64) (map[int64]int64, error) {
 }
 
 // ReplaceExternalIntervals atomically replaces all intervals for one external source.
-func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.ExternalPriceInterval, filesProcessed int, detail string) (int, error) {
+func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.ExternalPriceInterval) (int, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -659,20 +648,18 @@ func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.Extern
 		}
 	}()
 
-	started := UTCNow()
 	if _, err = tx.Exec(`DELETE FROM external_price_intervals WHERE source = ?`, source); err != nil {
 		return 0, err
 	}
 	stmt, err := tx.Prepare(`
 		INSERT INTO external_price_intervals (
 			source, sku, valid_from, valid_until, price_cents, pack_size_raw,
-			title, brand, category, may_include_promo, unit_basis, unit_price_eur, observations, proto_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			title, brand, category, may_include_promo, observations, proto_bytes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, valid_from) DO UPDATE SET
 			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
 			pack_size_raw=excluded.pack_size_raw, title=excluded.title, brand=excluded.brand,
 			category=excluded.category, may_include_promo=excluded.may_include_promo,
-			unit_basis=excluded.unit_basis, unit_price_eur=excluded.unit_price_eur,
 			observations=excluded.observations, proto_bytes=excluded.proto_bytes
 	`)
 	if err != nil {
@@ -687,89 +674,16 @@ func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.Extern
 			err = mErr
 			return 0, err
 		}
-		var basis any
-		if iv.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED {
-			basis = strings.TrimPrefix(iv.UnitBasis.String(), "UNIT_BASIS_")
-		}
-		var up any
-		if iv.UnitPriceEur > 0 {
-			up = iv.UnitPriceEur
-		}
 		if _, err = stmt.Exec(
 			source, iv.Sku, iv.ValidFrom, iv.ValidUntil, iv.PriceCents, nullStr(iv.PackSizeRaw),
 			nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), b2i(iv.MayIncludePromo),
-			basis, up, iv.Observations, pb,
+			iv.Observations, pb,
 		); err != nil {
 			return 0, err
 		}
 		inserted++
 	}
 
-	if _, err = tx.Exec(
-		`INSERT INTO external_import_run (source, started_at, finished_at, status, files_processed, rows_inserted, detail) VALUES (?, ?, ?, 'ok', ?, ?, ?)`,
-		source, started, UTCNow(), filesProcessed, inserted, detail,
-	); err != nil {
-		return 0, err
-	}
-	if err = tx.Commit(); err != nil {
-		return 0, err
-	}
-	return inserted, nil
-}
-
-// ReplaceExternalOffers atomically replaces all offers for one external source.
-func (s *Store) ReplaceExternalOffers(source string, offers []*ahv1.ExternalOffer, filesProcessed int, detail string) (int, error) {
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	started := UTCNow()
-	if _, err = tx.Exec(`DELETE FROM external_offers WHERE source = ?`, source); err != nil {
-		return 0, err
-	}
-	stmt, err := tx.Prepare(`
-		INSERT INTO external_offers (
-			source, offer_key, sku, valid_from, valid_until, price_cents, price_before_cents,
-			promo_label, title, brand, unit_size, proto_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(source, offer_key, valid_from) DO UPDATE SET
-			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
-			price_before_cents=excluded.price_before_cents, promo_label=excluded.promo_label,
-			title=excluded.title, brand=excluded.brand, unit_size=excluded.unit_size, proto_bytes=excluded.proto_bytes
-	`)
-	if err != nil {
-		return 0, err
-	}
-	defer stmt.Close()
-
-	inserted := 0
-	for _, of := range offers {
-		pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(of)
-		if mErr != nil {
-			err = mErr
-			return 0, err
-		}
-		if _, err = stmt.Exec(
-			source, of.OfferKey, of.Sku, of.ValidFrom, of.ValidUntil, of.PriceCents, of.PriceBeforeCents,
-			nullStr(of.PromoLabel), nullStr(of.Title), nullStr(of.Brand), nullStr(of.UnitSize), pb,
-		); err != nil {
-			return 0, err
-		}
-		inserted++
-	}
-
-	if _, err = tx.Exec(
-		`INSERT INTO external_import_run (source, started_at, finished_at, status, files_processed, rows_inserted, detail) VALUES (?, ?, ?, 'ok', ?, ?, ?)`,
-		source, started, UTCNow(), filesProcessed, inserted, detail,
-	); err != nil {
-		return 0, err
-	}
 	if err = tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -906,12 +820,11 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 	stmtInsIv, err := tx.Prepare(`
 		INSERT INTO external_price_intervals (
 			source, sku, valid_from, valid_until, price_cents, pack_size_raw,
-			title, brand, category, may_include_promo, unit_basis, unit_price_eur, observations, proto_bytes
-		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+			title, brand, category, may_include_promo, observations, proto_bytes
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		ON CONFLICT(source, sku, valid_from) DO UPDATE SET
 			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
 			pack_size_raw=excluded.pack_size_raw, title=excluded.title, brand=excluded.brand,
-			unit_basis=excluded.unit_basis, unit_price_eur=excluded.unit_price_eur,
 			observations=excluded.observations, proto_bytes=excluded.proto_bytes
 	`)
 	if err != nil {
@@ -948,8 +861,8 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 	stmtInsSC, err := tx.Prepare(`
 		INSERT INTO external_size_changes (
 			source, sku, replacement_sku, changed_date, old_size, new_size,
-			price_at_change_cents, unit_change_pct, detection_method, title, brand, proto_bytes
-		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			price_at_change_cents, detection_method, title, brand, proto_bytes
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
 			new_size=excluded.new_size, price_at_change_cents=excluded.price_at_change_cents,
 			proto_bytes=excluded.proto_bytes
@@ -975,17 +888,9 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 				err = mErr
 				return err
 			}
-			var basis any
-			if iv.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED {
-				basis = strings.TrimPrefix(iv.UnitBasis.String(), "UNIT_BASIS_")
-			}
-			var up any
-			if iv.UnitPriceEur > 0 {
-				up = iv.UnitPriceEur
-			}
 			if _, err = stmtInsIv.Exec(
 				iv.Sku, iv.ValidFrom, iv.ValidUntil, iv.PriceCents, nullStr(iv.PackSizeRaw),
-				nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), basis, up, iv.Observations, pb,
+				nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), iv.Observations, pb,
 			); err != nil {
 				return err
 			}
@@ -1017,7 +922,7 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 			}
 			if _, err = stmtInsSC.Exec(
 				sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
-				sc.PriceAtChangeCents, sc.UnitChangePct, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+				sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
 			); err != nil {
 				return err
 			}
@@ -1028,7 +933,7 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 }
 
 // ReplaceExternalSizeChanges atomically replaces all size-change rows for one external source.
-func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.ExternalSizeChange, filesProcessed int, detail string) (int, error) {
+func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.ExternalSizeChange) (int, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -1039,18 +944,17 @@ func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.Extern
 		}
 	}()
 
-	started := UTCNow()
 	if _, err = tx.Exec(`DELETE FROM external_size_changes WHERE source = ?`, source); err != nil {
 		return 0, err
 	}
 	stmt, err := tx.Prepare(`
 		INSERT INTO external_size_changes (
 			source, sku, replacement_sku, changed_date, old_size, new_size,
-			price_at_change_cents, unit_change_pct, detection_method, title, brand, proto_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			price_at_change_cents, detection_method, title, brand, proto_bytes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
 			replacement_sku=excluded.replacement_sku, new_size=excluded.new_size,
-			price_at_change_cents=excluded.price_at_change_cents, unit_change_pct=excluded.unit_change_pct,
+			price_at_change_cents=excluded.price_at_change_cents,
 			detection_method=excluded.detection_method, title=excluded.title, brand=excluded.brand,
 			proto_bytes=excluded.proto_bytes
 	`)
@@ -1068,19 +972,13 @@ func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.Extern
 		}
 		if _, err = stmt.Exec(
 			source, sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
-			sc.PriceAtChangeCents, sc.UnitChangePct, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+			sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
 		); err != nil {
 			return 0, err
 		}
 		inserted++
 	}
 
-	if _, err = tx.Exec(
-		`INSERT INTO external_import_run (source, started_at, finished_at, status, files_processed, rows_inserted, detail) VALUES (?, ?, ?, 'ok', ?, ?, ?)`,
-		source, started, UTCNow(), filesProcessed, inserted, detail,
-	); err != nil {
-		return 0, err
-	}
 	if err = tx.Commit(); err != nil {
 		return 0, err
 	}

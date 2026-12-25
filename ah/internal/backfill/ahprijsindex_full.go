@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,14 +17,10 @@ import (
 	"time"
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
-	"github.com/joshp123/ah-catalogue/ah/internal/pack"
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
-var (
-	reNextData = regexp.MustCompile(`<script id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
-	reNextF    = regexp.MustCompile(`(?s)self\.__next_f\.push\(\[1,"(.*?)"\]\)`)
-)
+var reNextData = regexp.MustCompile(`<script id="__NEXT_DATA__"[^>]*>(.*?)</script>`)
 
 func isoWeekMonday(isoYear, isoWeek int) string {
 	// ISO 8601 week 1 always contains January 4.
@@ -66,11 +63,9 @@ type ahpiPageJSON struct {
 			ProductSize  string `json:"product_size"`
 		} `json:"productInfo"`
 		Prices []struct {
-			Price          json.RawMessage `json:"price"`
-			ProductID      int64           `json:"product_id"`
-			ISOWeek        int             `json:"isoweek"`
-			ISOYear        int             `json:"isoyear"`
-			IsInterpolated bool            `json:"is_interpolated"`
+			Price   json.RawMessage `json:"price"`
+			ISOWeek int             `json:"isoweek"`
+			ISOYear int             `json:"isoyear"`
 		} `json:"prices"`
 		Discounts []struct {
 			ProductID        int64           `json:"product_id"`
@@ -193,6 +188,16 @@ func (r *Runner) ImportAhprijsindexFull(ctx context.Context, workers int, includ
 		if len(batch) == 0 {
 			return nil
 		}
+		// A 404 is final, but the URLs also all turn into 404s when the site is redeployed under a new build id.
+		if slices.ContainsFunc(batch, func(b store.AhprijsindexResult) bool { return b.HTTPStatus == http.StatusNotFound }) {
+			current, err := r.fetchAhprijsindexBuildID(ctx)
+			if err != nil {
+				return fmt.Errorf("check ahprijsindex buildId: %w", err)
+			}
+			if current != buildID {
+				return fmt.Errorf("ahprijsindex.nl was redeployed during the import; run it again")
+			}
+		}
 		if err := r.store.RecordAhprijsindexBatch(batch); err != nil {
 			return err
 		}
@@ -229,10 +234,6 @@ func (r *Runner) ImportAhprijsindexFull(ctx context.Context, workers int, includ
 	}
 	detail := fmt.Sprintf("fetched %d SKUs (ok=%d 404=%d err=%d) -> %d intervals, %d offers, %d size changes",
 		doneCnt.Load(), okCnt.Load(), notFoundCnt.Load(), errCnt.Load(), totalIntervals, totalOffers, totalSizeChanges)
-	_, _ = r.store.DB.Exec(
-		`INSERT INTO external_import_run (source, started_at, finished_at, status, files_processed, rows_inserted, detail) VALUES ('ahprijsindex_full', ?, ?, 'ok', ?, ?, ?)`,
-		tStart.UTC().Format(time.RFC3339), store.UTCNow(), doneCnt.Load(), totalIntervals+totalOffers+totalSizeChanges, detail,
-	)
 	fmt.Printf("[backfill:ahprijsindex-full] DONE: %s\n", detail)
 	return nil
 }
@@ -257,11 +258,11 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 		}
 		body, rErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		lastStatus = resp.StatusCode
 		if rErr != nil {
 			lastErr = rErr.Error()
 			continue
 		}
+		lastStatus = resp.StatusCode
 		if resp.StatusCode == http.StatusNotFound {
 			return store.AhprijsindexResult{SKU: sku, HTTPStatus: 404}
 		}
@@ -281,7 +282,8 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 
 		var pj ahpiPageJSON
 		if err := json.Unmarshal(body, &pj); err != nil {
-			return store.AhprijsindexResult{SKU: sku, HTTPStatus: resp.StatusCode, Error: "json decode: " + err.Error()}
+			// Status 200 would delete the SKU's stored history and mark it done.
+			return store.AhprijsindexResult{SKU: sku, Error: "json decode: " + err.Error()}
 		}
 		if pj.PageProps.ProductInfo == nil && len(pj.PageProps.Prices) == 0 {
 			return store.AhprijsindexResult{SKU: sku, HTTPStatus: 404}
@@ -336,13 +338,12 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 			return curSize
 		}
 
-		// Weekly regular prices -> lossless intervals (covering the full Mon..Sun week!).
+		// Weekly regular prices -> one interval per run of weeks at the same price and pack size.
 		type wkPoint struct {
-			mon    string
-			sun    string
-			cents  int32
-			size   string
-			interp bool
+			mon   string
+			sun   string
+			cents int32
+			size  string
 		}
 		var pts []wkPoint
 		for _, p := range pj.PageProps.Prices {
@@ -353,7 +354,7 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 			mon := isoWeekMonday(p.ISOYear, p.ISOWeek)
 			tMon, _ := time.Parse("2006-01-02", mon)
 			sun := tMon.AddDate(0, 0, 6).Format("2006-01-02")
-			pts = append(pts, wkPoint{mon: mon, sun: sun, cents: c, size: sizeAtDate(mon), interp: p.IsInterpolated})
+			pts = append(pts, wkPoint{mon: mon, sun: sun, cents: c, size: sizeAtDate(mon)})
 		}
 		sort.Slice(pts, func(i, j int) bool { return pts[i].mon < pts[j].mon })
 
@@ -363,15 +364,7 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 			if cur != nil && cur.PriceCents == pt.cents && cur.PackSizeRaw == pt.size {
 				cur.ValidUntil = pt.sun
 				cur.Observations++
-				if !pt.interp {
-					cur.IsInterpolated = false
-				}
 				continue
-			}
-			pk := pack.ParsePack(pt.size, "", "", "", "")
-			var unitEur float64
-			if pk.NetQuantity > 0 && pk.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED {
-				unitEur = math.Round((float64(pt.cents)/100.0/pk.NetQuantity)*10000) / 10000
 			}
 			cur = &ahv1.ExternalPriceInterval{
 				Source:          ahv1.ExternalSource_EXTERNAL_SOURCE_AHPRIJSINDEX_FULL,
@@ -383,10 +376,7 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 				Title:           title,
 				Brand:           brand,
 				MayIncludePromo: false,
-				UnitBasis:       pk.UnitBasis,
-				UnitPriceEur:    unitEur,
 				Observations:    1,
-				IsInterpolated:  pt.interp,
 			}
 			intervals = append(intervals, cur)
 		}
@@ -412,20 +402,18 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 			if label == "" {
 				label = strings.TrimSpace(d.BonusSubtitle)
 			}
-			pCents := parseJSONPriceCents(d.BonusPrice)
 			offers = append(offers, &ahv1.ExternalOffer{
-				Source:           ahv1.ExternalSource_EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS,
-				OfferKey:         fmt.Sprintf("ahpi:%d:%s", sku, vf),
-				Sku:              sku,
-				ValidFrom:        vf,
-				ValidUntil:       vu,
-				PriceCents:       pCents,
-				PriceBeforeCents: pCents,
-				PromoLabel:       label,
-				Title:            title,
-				Brand:            brand,
-				UnitSize:         sizeAtDate(vf),
-				TieredOffer:      d.BonusTieredOffer,
+				Source:      ahv1.ExternalSource_EXTERNAL_SOURCE_AHPRIJSINDEX_DISCOUNTS,
+				OfferKey:    fmt.Sprintf("ahpi:%d:%s", sku, vf),
+				Sku:         sku,
+				ValidFrom:   vf,
+				ValidUntil:  vu,
+				PriceCents:  parseJSONPriceCents(d.BonusPrice),
+				PromoLabel:  label,
+				Title:       title,
+				Brand:       brand,
+				UnitSize:    sizeAtDate(vf),
+				TieredOffer: d.BonusTieredOffer,
 			})
 		}
 
@@ -438,110 +426,4 @@ func fetchOneAhprijsindex(ctx context.Context, hc *http.Client, buildID string, 
 		}
 	}
 	return store.AhprijsindexResult{SKU: sku, HTTPStatus: lastStatus, Error: lastErr}
-}
-
-// ImportAllesupersKrimpflatie parses all verified AH shrinkflation & SKU-swap records from allesupers.nl/onderzoek/krimpflatie.
-func (r *Runner) ImportAllesupersKrimpflatie(ctx context.Context) (int, error) {
-	fmt.Println("[backfill:allesupers] fetching https://allesupers.nl/onderzoek/krimpflatie ...")
-	b, err := r.fetchBytes(ctx, "https://allesupers.nl/onderzoek/krimpflatie")
-	if err != nil {
-		return 0, err
-	}
-	html := string(b)
-	chunks := reNextF.FindAllStringSubmatch(html, -1)
-	var sb strings.Builder
-	for _, c := range chunks {
-		// Unquote JS string literal cleanly.
-		if unq, uErr := strconv.Unquote(`"` + c[1] + `"`); uErr == nil {
-			sb.WriteString(unq)
-		}
-	}
-	unesc := sb.String()
-
-	// Locate the JSON array starting with {"items":[{"id":
-	marker := `{"items":[{"id":`
-	idx := strings.Index(unesc, marker)
-	if idx < 0 {
-		return 0, fmt.Errorf("shrinkflation items payload not found on allesupers.nl")
-	}
-	dec := json.NewDecoder(strings.NewReader(unesc[idx:]))
-	var payload struct {
-		Items []struct {
-			RetailerID              string   `json:"retailer_id"`
-			RetailerProductID       int64    `json:"retailer_product_id"`
-			SourceRetailerProductID *int64   `json:"source_retailer_product_id"`
-			TargetRetailerProductID *int64   `json:"target_retailer_product_id"`
-			ProductName             string   `json:"product_name"`
-			Brand                   string   `json:"brand"`
-			OldSizeValue            *float64 `json:"old_size_value"`
-			OldSizeUnit             string   `json:"old_size_unit"`
-			NewSizeValue            *float64 `json:"new_size_value"`
-			NewSizeUnit             string   `json:"new_size_unit"`
-			FirstObservedDate       string   `json:"first_observed_date"`
-			PriceAtChangeEur        *float64 `json:"price_at_change_eur"`
-			PricePerUnitChangePct   *float64 `json:"price_per_unit_change_pct"`
-			DetectionMethod         string   `json:"detection_method"`
-		} `json:"items"`
-	}
-	if err := dec.Decode(&payload); err != nil {
-		return 0, fmt.Errorf("decode allesupers items: %w", err)
-	}
-
-	var changes []*ahv1.ExternalSizeChange
-	for _, it := range payload.Items {
-		if it.RetailerID != "albert-heijn" {
-			continue
-		}
-		sku := it.RetailerProductID
-		var replSKU int64
-		if it.SourceRetailerProductID != nil && *it.SourceRetailerProductID > 0 {
-			sku = *it.SourceRetailerProductID
-		}
-		if it.TargetRetailerProductID != nil && *it.TargetRetailerProductID > 0 && *it.TargetRetailerProductID != sku {
-			replSKU = *it.TargetRetailerProductID
-		}
-		if sku <= 0 || it.FirstObservedDate == "" {
-			continue
-		}
-		oldSz := ""
-		if it.OldSizeValue != nil {
-			oldSz = fmt.Sprintf("%g %s", *it.OldSizeValue, it.OldSizeUnit)
-		}
-		newSz := ""
-		if it.NewSizeValue != nil {
-			newSz = fmt.Sprintf("%g %s", *it.NewSizeValue, it.NewSizeUnit)
-		}
-		var pCents int32
-		if it.PriceAtChangeEur != nil && *it.PriceAtChangeEur > 0 {
-			pCents = int32(math.Round(*it.PriceAtChangeEur * 100.0))
-		}
-		var pct float64
-		if it.PricePerUnitChangePct != nil {
-			pct = *it.PricePerUnitChangePct
-		}
-		d := it.FirstObservedDate
-		if len(d) > 10 {
-			d = d[:10]
-		}
-		changes = append(changes, &ahv1.ExternalSizeChange{
-			Source:             ahv1.ExternalSource_EXTERNAL_SOURCE_ALLESUPERS_KRIMPFLATIE,
-			Sku:                sku,
-			ReplacementSku:     replSKU,
-			ChangedDate:        d,
-			OldSize:            strings.TrimSpace(oldSz),
-			NewSize:            strings.TrimSpace(newSz),
-			PriceAtChangeCents: pCents,
-			UnitChangePct:      pct,
-			DetectionMethod:    it.DetectionMethod,
-			Title:              strings.TrimSpace(it.ProductName),
-			Brand:              strings.TrimSpace(it.Brand),
-		})
-	}
-	detail := fmt.Sprintf("%d verified Albert Heijn shrinkflation records (out of %d total across NL chains)", len(changes), len(payload.Items))
-	n, err := r.store.ReplaceExternalSizeChanges("allesupers_krimpflatie", changes, 1, detail)
-	if err != nil {
-		return 0, err
-	}
-	fmt.Printf("[backfill:allesupers] DONE: %s\n", detail)
-	return n, nil
 }

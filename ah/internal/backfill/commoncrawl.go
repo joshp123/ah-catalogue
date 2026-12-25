@@ -392,7 +392,7 @@ func (r *Runner) ImportCommonCrawlAH(ctx context.Context, workers int) (int, err
 	intervals := collapseIntervals(ahv1.ExternalSource_EXTERNAL_SOURCE_COMMONCRAWL_AH, true, bySKU)
 	detail := fmt.Sprintf("%d crawls (%d WARC pages -> %d priced across %d SKUs -> %d intervals, %.1fs)",
 		crawlsOK, len(jobs), okCnt.Load(), len(bySKU), len(intervals), time.Since(tStart).Seconds())
-	n, err := r.store.ReplaceExternalIntervals("commoncrawl_ah", intervals, crawlsOK, detail)
+	n, err := r.store.ReplaceExternalIntervals("commoncrawl_ah", intervals)
 	if err != nil {
 		return 0, err
 	}

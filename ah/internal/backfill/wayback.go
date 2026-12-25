@@ -103,7 +103,7 @@ func (r *Runner) ImportWaybackSKUs(ctx context.Context, skus []int64) (int, erro
 	intervals := collapseIntervals(ahv1.ExternalSource_EXTERNAL_SOURCE_WAYBACK_AH, true, bySKU)
 	detail := fmt.Sprintf("%d target SKUs -> %d snapshots fetched, %d priced across %d SKUs -> %d intervals (%.1fs)",
 		len(skus), snapsFetched, snapsPriced, len(bySKU), len(intervals), time.Since(tStart).Seconds())
-	n, err := r.store.ReplaceExternalIntervals("wayback_ah", intervals, len(skus), detail)
+	n, err := r.store.ReplaceExternalIntervals("wayback_ah", intervals)
 	if err != nil {
 		return 0, err
 	}

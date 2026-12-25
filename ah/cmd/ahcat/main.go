@@ -99,7 +99,7 @@ func main() {
 	case "backfill":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		sources := fs.String("sources", "all", "Comma-separated: all | mealieshopper-prices,mealieshopper-offers,zenodo,checkjebon,checkjebon-daily,commoncrawl,wayback,ahprijsindex-full,allesupers")
+		sources := fs.String("sources", "", "Comma-separated: cbs-cpi (nightly), ahprijsindex-full, checkjebon, commoncrawl, wayback")
 		workers := fs.Int("workers", 16, "Concurrent workers for ahprijsindex-full / commoncrawl")
 		includeHistorical := fs.Bool("include-historical", false, "Also fetch historical/discontinued SKUs in ahprijsindex-full")
 		maxSKUs := fs.Int("max-skus", 0, "Optional cap on ahprijsindex-full SKUs (0 = all pending)")
@@ -518,40 +518,10 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 	defer st.Close()
 
 	runner := backfill.NewRunner(st)
-	var list []string
-	if sourcesArg == "all" {
-		list = []string{"mealieshopper-prices", "mealieshopper-offers", "zenodo", "checkjebon", "allesupers", "ahprijsindex-full"}
-	} else {
-		for _, s := range strings.Split(sourcesArg, ",") {
-			if t := strings.TrimSpace(s); t != "" {
-				list = append(list, t)
-			}
-		}
-	}
-	for _, s := range list {
+	for _, s := range strings.Split(sourcesArg, ",") {
 		switch s {
-		case "mealieshopper-prices":
-			if _, err := runner.ImportMealieShopperPrices(ctx); err != nil {
-				return err
-			}
-		case "mealieshopper-offers":
-			if _, err := runner.ImportMealieShopperOffers(ctx); err != nil {
-				return err
-			}
-		case "zenodo":
-			if _, err := runner.ImportZenodoSupermarkets(ctx); err != nil {
-				return err
-			}
 		case "checkjebon":
-			if _, err := runner.ImportCheckjebonSnapshots(ctx); err != nil {
-				return err
-			}
-		case "checkjebon-daily":
-			if _, err := runner.ImportCheckjebonDaily(ctx); err != nil {
-				return err
-			}
-		case "allesupers":
-			if _, err := runner.ImportAllesupersKrimpflatie(ctx); err != nil {
+			if _, err := runner.ImportCheckjebon(ctx); err != nil {
 				return err
 			}
 		case "commoncrawl":
@@ -564,7 +534,7 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 				return err
 			}
 		case "cbs-cpi":
-			if _, err := runner.ImportCBSFoodCPI(ctx); err != nil {
+			if err := runner.ImportCBSFoodCPI(ctx); err != nil {
 				return err
 			}
 		case "ahprijsindex-full":
@@ -572,7 +542,7 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 				return err
 			}
 		default:
-			return fmt.Errorf("unknown backfill source: %s", s)
+			return fmt.Errorf("unknown backfill source: %q", s)
 		}
 	}
 	return nil

@@ -11,21 +11,19 @@ import (
 	"os"
 	"os/exec"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 	"github.com/joshp123/ah-catalogue/ah/internal/ahapi"
-	"github.com/joshp123/ah-catalogue/ah/internal/pack"
 )
 
 const CheckjebonRepoURL = "https://github.com/supermarkt/checkjebon.git"
 
-// ImportCheckjebonDaily clones supermarkt/checkjebon (--bare) into a temporary directory,
+// ImportCheckjebon clones supermarkt/checkjebon (--bare) into a temporary directory,
 // streams EVERY daily commit touching data/supermarkets.json in chronological order via `git cat-file --batch`,
-// writes lossless daily price intervals AND exact-day pack-size change events, and deletes the temporary clone.
-func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
+// writes price intervals and pack-size changes, and deletes the temporary clone.
+func (r *Runner) ImportCheckjebon(ctx context.Context) (int, error) {
 	tStart := time.Now()
 	tmpDir, err := os.MkdirTemp("", "checkjebon-bare-*")
 	if err != nil {
@@ -33,7 +31,7 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	fmt.Printf("[backfill:checkjebon-daily] bare-cloning %s into %s...\n", CheckjebonRepoURL, tmpDir)
+	fmt.Printf("[backfill:checkjebon] bare-cloning %s into %s...\n", CheckjebonRepoURL, tmpDir)
 	cloneCmd := exec.CommandContext(ctx, "git", "clone", "--bare", "--single-branch", CheckjebonRepoURL, tmpDir)
 	if out, err := cloneCmd.CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("git clone --bare checkjebon: %w: %s", err, strings.TrimSpace(string(out)))
@@ -66,7 +64,7 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 	if len(commits) == 0 {
 		return 0, fmt.Errorf("no commits found for data/supermarkets.json")
 	}
-	fmt.Printf("[backfill:checkjebon-daily] streaming %d daily snapshots (%s to %s) via git cat-file --batch...\n",
+	fmt.Printf("[backfill:checkjebon] streaming %d daily snapshots (%s to %s) via git cat-file --batch...\n",
 		len(commits), commits[0].date, commits[len(commits)-1].date)
 
 	catCmd := exec.CommandContext(ctx, "git", "--git-dir", tmpDir, "cat-file", "--batch")
@@ -92,11 +90,10 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 		_ = stdin.Close()
 	}()
 
-	// Stream chronologically and maintain ONLY the open active interval per SKU (low memory!).
 	curBySKU := make(map[int64]*ahv1.ExternalPriceInterval, 45000)
 	var allIntervals []*ahv1.ExternalPriceInterval
 	var sizeChanges []*ahv1.ExternalSizeChange
-	rawPoints := 0
+	rawPoints, decoded := 0, 0
 	br := bufio.NewReaderSize(stdout, 4*1024*1024)
 
 	type cjItem struct {
@@ -118,15 +115,14 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 		}
 		hdr = strings.TrimSpace(hdr)
 		if strings.HasSuffix(hdr, "missing") {
+			fmt.Printf("[backfill:checkjebon] WARN %s: no supermarkets.json\n", c.date)
 			continue
 		}
-		fields := strings.Fields(hdr)
-		if len(fields) < 3 {
-			continue
-		}
-		sz, err := strconv.Atoi(fields[2])
-		if err != nil || sz <= 0 {
-			continue
+		var sha, kind string
+		var sz int
+		if _, err := fmt.Sscan(hdr, &sha, &kind, &sz); err != nil {
+			_ = catCmd.Wait()
+			return 0, fmt.Errorf("cat-file header %d (%s): %q: %w", i, c.date, hdr, err)
 		}
 		blob := make([]byte, sz)
 		if _, err := io.ReadFull(br, blob); err != nil {
@@ -136,11 +132,12 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 		// Consume trailing newline after blob.
 		_, _ = br.ReadByte()
 
-		// Fast path: decode JSON array of chains, process only "ah".
 		var chains []cjChain
 		if err := json.Unmarshal(bytes.TrimSpace(blob), &chains); err != nil {
+			fmt.Printf("[backfill:checkjebon] WARN %s: %v\n", c.date, err)
 			continue
 		}
+		decoded++
 		for _, ch := range chains {
 			if ch.N != "ah" {
 				continue
@@ -169,16 +166,6 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 				}
 				// Detect exact-day pack-size transition!
 				if exists && cur.PackSizeRaw != "" && szStr != "" && cur.PackSizeRaw != szStr {
-					pOld := pack.ParsePack(cur.PackSizeRaw, "", "", "", "")
-					pNew := pack.ParsePack(szStr, "", "", "", "")
-					var unitJump float64
-					if pOld.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED && pOld.UnitBasis == pNew.UnitBasis && pOld.NetQuantity > 0 && pNew.NetQuantity > 0 {
-						uOld := float64(cur.PriceCents) / 100.0 / pOld.NetQuantity
-						uNew := float64(cents) / 100.0 / pNew.NetQuantity
-						if uOld > 0 {
-							unitJump = math.Round((uNew-uOld)/uOld*1000) / 10
-						}
-					}
 					sizeChanges = append(sizeChanges, &ahv1.ExternalSizeChange{
 						Source:             ahv1.ExternalSource_EXTERNAL_SOURCE_CHECKJEBON,
 						Sku:                sku,
@@ -186,15 +173,9 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 						OldSize:            cur.PackSizeRaw,
 						NewSize:            szStr,
 						PriceAtChangeCents: cents,
-						UnitChangePct:      unitJump,
 						DetectionMethod:    "checkjebon_daily",
 						Title:              title,
 					})
-				}
-				pk := pack.ParsePack(szStr, "", "", "", "")
-				var unitEur float64
-				if pk.NetQuantity > 0 && pk.UnitBasis != ahv1.UnitBasis_UNIT_BASIS_UNSPECIFIED {
-					unitEur = math.Round((float64(cents)/100.0/pk.NetQuantity)*10000) / 10000
 				}
 				iv := &ahv1.ExternalPriceInterval{
 					Source:          ahv1.ExternalSource_EXTERNAL_SOURCE_CHECKJEBON,
@@ -205,8 +186,6 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 					PackSizeRaw:     szStr,
 					Title:           title,
 					MayIncludePromo: true,
-					UnitBasis:       pk.UnitBasis,
-					UnitPriceEur:    unitEur,
 					Observations:    1,
 				}
 				curBySKU[sku] = iv
@@ -215,11 +194,16 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 		}
 
 		if (i+1)%100 == 0 || i+1 == len(commits) {
-			fmt.Printf("[backfill:checkjebon-daily] %d/%d days (%s) | skus=%d raw=%d intervals=%d size_changes=%d\n",
+			fmt.Printf("[backfill:checkjebon] %d/%d days (%s) | skus=%d raw=%d intervals=%d size_changes=%d\n",
 				i+1, len(commits), c.date, len(curBySKU), rawPoints, len(allIntervals), len(sizeChanges))
 		}
 	}
-	_ = catCmd.Wait()
+	if err := catCmd.Wait(); err != nil {
+		return 0, fmt.Errorf("git cat-file: %w", err)
+	}
+	if len(allIntervals) == 0 {
+		return 0, fmt.Errorf("no AH prices found in %d snapshots", len(commits))
+	}
 
 	sort.Slice(allIntervals, func(i, j int) bool {
 		if allIntervals[i].Sku != allIntervals[j].Sku {
@@ -228,15 +212,15 @@ func (r *Runner) ImportCheckjebonDaily(ctx context.Context) (int, error) {
 		return allIntervals[i].ValidFrom < allIntervals[j].ValidFrom
 	})
 
-	detail := fmt.Sprintf("%d daily snapshots (%s to %s), %d raw points across %d SKUs -> %d intervals, %d size changes (%.1fs)",
-		len(commits), commits[0].date, commits[len(commits)-1].date, rawPoints, len(curBySKU), len(allIntervals), len(sizeChanges), time.Since(tStart).Seconds())
-	n, err := r.store.ReplaceExternalIntervals("checkjebon", allIntervals, len(commits), detail)
+	detail := fmt.Sprintf("%d of %d daily snapshots (%s to %s), %d raw points across %d SKUs -> %d intervals, %d size changes (%.1fs)",
+		decoded, len(commits), commits[0].date, commits[len(commits)-1].date, rawPoints, len(curBySKU), len(allIntervals), len(sizeChanges), time.Since(tStart).Seconds())
+	n, err := r.store.ReplaceExternalIntervals("checkjebon", allIntervals)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := r.store.ReplaceExternalSizeChanges("checkjebon", sizeChanges, len(commits), fmt.Sprintf("%d exact-day size changes across %d days", len(sizeChanges), len(commits))); err != nil {
+	if _, err := r.store.ReplaceExternalSizeChanges("checkjebon", sizeChanges); err != nil {
 		return n, err
 	}
-	fmt.Printf("[backfill:checkjebon-daily] DONE: %s\n", detail)
+	fmt.Printf("[backfill:checkjebon] DONE: %s\n", detail)
 	return n, nil
 }
