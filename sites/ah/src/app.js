@@ -1005,11 +1005,10 @@ async function init() {
   }
 
   wireEvents();
+  // Set before the table is drawn, which would otherwise mark its first row.
+  if (state.bySKU.has(initialSKU)) state.selectedSKU = initialSKU;
   renderAll();
-  if (state.bySKU.has(initialSKU)) {
-    state.selectedSKU = initialSKU;
-    renderInspector(true);
-  }
+  if (state.bySKU.has(initialSKU)) renderInspector(true);
 }
 
 init().catch((err) => {
