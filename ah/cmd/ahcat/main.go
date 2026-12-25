@@ -23,7 +23,6 @@ import (
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 	"github.com/joshp123/ah-catalogue/ah/internal/ahapi"
 	"github.com/joshp123/ah-catalogue/ah/internal/backfill"
-	"github.com/joshp123/ah-catalogue/ah/internal/coherence"
 	"github.com/joshp123/ah-catalogue/ah/internal/export"
 	"github.com/joshp123/ah-catalogue/ah/internal/receipts"
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
@@ -51,7 +50,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-catalog|sync-images|sync-all|migrate-legacy|backfill|status|coherence|parse-ah-emails|export-site|serve> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-catalog|sync-images|sync-all|backfill|status|parse-ah-emails|export-site|serve> [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -97,17 +96,6 @@ func main() {
 			err = runSyncImages(ctx, *dbPath, *imagesDir, *workers, *rateLimit, 0)
 		}
 
-	case "migrate-legacy":
-		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-		oldDB := fs.String("old-db", "", "Legacy Python ah.sqlite path")
-		dbPath := fs.String("db", defaultDB, "New Go insert-only ah.sqlite path")
-		_ = fs.Parse(args)
-		if *oldDB == "" {
-			fmt.Fprintln(os.Stderr, "--old-db is required")
-			os.Exit(2)
-		}
-		err = runMigrateLegacy(*oldDB, *dbPath)
-
 	case "backfill":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
@@ -124,15 +112,6 @@ func main() {
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		_ = fs.Parse(args)
 		err = runStatus(*dbPath)
-
-	case "coherence":
-		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		ordersTSV := fs.String("orders-tsv", "", "Optional local order-lines.tsv path for ground-truth comparison")
-		ordersSummaryTSV := fs.String("orders-summary-tsv", "", "Optional order summaries TSV (with Bonusvoordeel) from parse-ah-emails")
-		posReceiptsJSON := fs.String("pos-receipts-json", "", "Optional local AH in-store POS kassabonnen JSON (posReceiptsPage + posReceiptDetails + posToSku)")
-		_ = fs.Parse(args)
-		err = runCoherence(*dbPath, *ordersTSV, *ordersSummaryTSV, *posReceiptsJSON)
 
 	case "parse-ah-emails":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -531,20 +510,6 @@ func extForImage(data []byte, ct string) string {
 	return ".jpg"
 }
 
-func runMigrateLegacy(oldDB, dbPath string) error {
-	st, err := store.Open(dbPath)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	imgs, phs, err := st.MigrateLegacyDB(oldDB)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("[migrate-legacy] copied %d images and %d legacy price_history rows from %s -> %s\n", imgs, phs, oldDB, dbPath)
-	return nil
-}
-
 func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, includeHistorical bool, maxSKUs int, skusArg string) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
@@ -645,7 +610,6 @@ func runStatus(dbPath string) error {
 		"unit_price_covered":    count(`SELECT COUNT(*) FROM product_current WHERE active = 1 AND regular_unit_price_eur IS NOT NULL`),
 		"unit_price_quarantine": count(`SELECT COUNT(*) FROM product_current WHERE active = 1 AND unit_price_quarantined = 1`),
 		"images_downloaded":     count(`SELECT COUNT(*) FROM images WHERE downloaded_at IS NOT NULL`),
-		"legacy_price_rows":     count(`SELECT COUNT(*) FROM legacy_ah_price_history`),
 		"external_intervals":    count(`SELECT COUNT(*) FROM external_price_intervals`),
 		"external_offers":       count(`SELECT COUNT(*) FROM external_offers`),
 		"external_size_changes": count(`SELECT COUNT(*) FROM external_size_changes`),
@@ -653,20 +617,6 @@ func runStatus(dbPath string) error {
 	}
 	jb, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(jb))
-	return nil
-}
-
-func runCoherence(dbPath, ordersTSV, ordersSummaryTSV, posReceiptsJSON string) error {
-	st, err := store.Open(dbPath)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	rep, err := coherence.Run(st.DB, ordersTSV, ordersSummaryTSV, posReceiptsJSON)
-	if err != nil {
-		return err
-	}
-	fmt.Println(rep.ToJSON())
 	return nil
 }
 

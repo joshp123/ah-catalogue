@@ -1,6 +1,6 @@
 # ah (`ahcat`)
 
-Strongly-typed Go + Protobuf collector, append-only SQLite store, historical backfiller, and coherence checker for the Albert Heijn product catalogue.
+Strongly-typed Go + Protobuf collector, append-only SQLite store and historical backfiller for the Albert Heijn product catalogue.
 
 ## Schema & design
 
@@ -18,5 +18,4 @@ go build -o bin/ahcat ./cmd/ahcat
 ./bin/ahcat sync-all --db ~/grocery-catalogue/ah.sqlite --images-dir ~/grocery-catalogue/images/ah
 ./bin/ahcat backfill --db ~/grocery-catalogue/ah.sqlite --sources all
 ./bin/ahcat status --db ~/grocery-catalogue/ah.sqlite
-./bin/ahcat coherence --db ~/grocery-catalogue/ah.sqlite
 ```

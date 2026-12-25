@@ -1,8 +1,6 @@
 package store
 
 import (
-	"fmt"
-
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -52,34 +50,4 @@ func (s *Store) ReplaceExternalCPIMonths(tableID, categoryCode string, rows []*a
 		return 0, err
 	}
 	return inserted, nil
-}
-
-// ListExternalCPIMonths returns chronologically sorted monthly CPI rows for a table+category.
-func (s *Store) ListExternalCPIMonths(tableID, categoryCode string) ([]*ahv1.ExternalCPIMonth, error) {
-	rows, err := s.DB.Query(`
-		SELECT month, index_value, COALESCE(yoy_pct, 0)
-		FROM external_cpi_monthly
-		WHERE table_id = ? AND category_code = ?
-		ORDER BY month ASC
-	`, tableID, categoryCode)
-	if err != nil {
-		return nil, fmt.Errorf("list cpi: %w", err)
-	}
-	defer rows.Close()
-	var out []*ahv1.ExternalCPIMonth
-	for rows.Next() {
-		var m string
-		var idx, yoy float64
-		if err := rows.Scan(&m, &idx, &yoy); err != nil {
-			return nil, err
-		}
-		out = append(out, &ahv1.ExternalCPIMonth{
-			TableId:      tableID,
-			CategoryCode: categoryCode,
-			Month:        m,
-			IndexValue:   idx,
-			YoyPct:       yoy,
-		})
-	}
-	return out, rows.Err()
 }

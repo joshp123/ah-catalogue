@@ -543,7 +543,7 @@ func ParseFromGmailSQLite(gmailDBPath string) ([]*ParsedOrder, ParseStats, error
 	return orders, stats, nil
 }
 
-// WriteTSVs writes parsed item lines and order summaries to TSV files compatible with ahcat coherence.
+// WriteTSVs writes parsed item lines and order summaries to TSV files.
 func WriteTSVs(orders []*ParsedOrder, linesPath, ordersPath string) error {
 	if linesPath != "" {
 		f, err := os.Create(linesPath)

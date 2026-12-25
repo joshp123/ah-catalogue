@@ -186,19 +186,6 @@ CREATE TABLE IF NOT EXISTS images (
   last_error TEXT
 ) STRICT;
 
--- Preserved legacy 2026-11-25..27 observations from the initial Python prototype.
-CREATE TABLE IF NOT EXISTS legacy_ah_price_history (
-  id INTEGER PRIMARY KEY,
-  sku INTEGER NOT NULL,
-  observed_at TEXT NOT NULL,
-  price_now_cents INTEGER,
-  price_was_cents INTEGER,
-  discount_desc TEXT,
-  promo_labels_json TEXT
-) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_legacy_ph_sku ON legacy_ah_price_history (sku, observed_at);
-
 -- Separate external historical backfill tables (never mixed into primary AH observations).
 CREATE TABLE IF NOT EXISTS external_import_run (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -438,42 +425,22 @@ func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal 
 	return newPayloads, nil
 }
 
-// KnownActiveSKUs returns SKUs currently marked active in product_current,
-// falling back to legacy_ah_price_history on the first scan of a migrated DB.
+// KnownActiveSKUs returns SKUs currently marked active in product_current.
 func (s *Store) KnownActiveSKUs() ([]int64, error) {
 	rows, err := s.DB.Query(`SELECT sku FROM product_current WHERE active = 1 ORDER BY sku`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var out []int64
 	for rows.Next() {
 		var sku int64
 		if err := rows.Scan(&sku); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		out = append(out, sku)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(out) > 0 {
-		return out, nil
-	}
-	lRows, err := s.DB.Query(`SELECT DISTINCT sku FROM legacy_ah_price_history ORDER BY sku`)
-	if err != nil {
-		return nil, err
-	}
-	defer lRows.Close()
-	for lRows.Next() {
-		var sku int64
-		if err := lRows.Scan(&sku); err != nil {
-			return nil, err
-		}
-		out = append(out, sku)
-	}
-	return out, lRows.Err()
+	return out, rows.Err()
 }
 
 // FinishScan records the terminal scan outcome. When outcome=='accepted', atomically updates product_current.
@@ -497,39 +464,7 @@ func (s *Store) FinishScan(scanID int64, outcome string, uniqueSKUs, newPayloads
 	}
 
 	if outcome == "accepted" {
-		// Preserve earliest first_seen_at across legacy & existing product_current rows.
-		firstSeen := make(map[int64]string)
-		rows, qErr := tx.Query(`SELECT sku, first_seen_at FROM product_current`)
-		if qErr != nil {
-			err = qErr
-			return err
-		}
-		for rows.Next() {
-			var sku int64
-			var fs string
-			if err = rows.Scan(&sku, &fs); err != nil {
-				rows.Close()
-				return err
-			}
-			firstSeen[sku] = fs
-		}
-		rows.Close()
-
-		// Also check legacy_ah_price_history for earliest observed_at if product_current didn't have it.
-		lRows, lErr := tx.Query(`SELECT sku, MIN(observed_at) FROM legacy_ah_price_history GROUP BY sku`)
-		if lErr == nil {
-			for lRows.Next() {
-				var sku int64
-				var fs string
-				if lRows.Scan(&sku, &fs) == nil {
-					if cur, ok := firstSeen[sku]; !ok || fs < cur {
-						firstSeen[sku] = fs
-					}
-				}
-			}
-			lRows.Close()
-		}
-
+		// first_seen_at is set on insert only: the update list below leaves it out.
 		stmtUpsert, pErr := tx.Prepare(`
 			INSERT INTO product_current (
 				sku, scan_id, rev, hq_id, gtin, title, brand, category, web_path, shop_type,
@@ -585,10 +520,6 @@ func (s *Store) FinishScan(scanID int64, outcome string, uniqueSKUs, newPayloads
 
 		for sku, snap := range accepted {
 			rev := acceptedRevs[sku]
-			fs := firstSeen[sku]
-			if fs == "" {
-				fs = now
-			}
 			var gtin, ing string
 			if snap.TradeItem != nil {
 				gtin = snap.TradeItem.Gtin
@@ -675,7 +606,7 @@ func (s *Store) FinishScan(scanID int64, outcome string, uniqueSKUs, newPayloads
 				minQty, effCents, nullStr(bStart), nullStr(bEnd), nullStr(bPeriod),
 				nullStr(snap.PrimaryImageId), nullStr(snap.PrimaryImageUrl), nullStr(snap.Summary),
 				hlJSON, nullStr(ing),
-				fs, now, active,
+				now, now, active,
 			); err != nil {
 				return err
 			}
@@ -714,105 +645,6 @@ func (s *Store) LatestRevsForScan(scanID int64) (map[int64]int64, error) {
 		out[sku] = rev
 	}
 	return out, rows.Err()
-}
-
-// MigrateLegacyDB copies existing images (so 22k+ downloaded files are preserved) and legacy price_history
-// from the initial Python SQLite database without modifying the old file.
-func (s *Store) MigrateLegacyDB(oldDBPath string) (imagesCopied, priceRowsCopied int, err error) {
-	oldDB, err := sql.Open("sqlite", oldDBPath+"?mode=ro")
-	if err != nil {
-		return 0, 0, err
-	}
-	defer oldDB.Close()
-
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return 0, 0, err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	// Copy images
-	imgRows, err := oldDB.Query(`SELECT image_id, url, rendition, local_path, content_type, byte_size, sha256, http_status, downloaded_at, last_error FROM images`)
-	if err != nil {
-		return 0, 0, fmt.Errorf("read legacy images: %w", err)
-	}
-	stmtImg, err := tx.Prepare(`
-		INSERT INTO images (image_id, url, rendition, local_path, content_type, byte_size, sha256, http_status, downloaded_at, last_error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(image_id) DO NOTHING
-	`)
-	if err != nil {
-		imgRows.Close()
-		return 0, 0, err
-	}
-	for imgRows.Next() {
-		var id, url string
-		var rend, lpath, ct, sha, dlAt, lerr sql.NullString
-		var bsize, hstatus sql.NullInt64
-		if err = imgRows.Scan(&id, &url, &rend, &lpath, &ct, &bsize, &sha, &hstatus, &dlAt, &lerr); err != nil {
-			imgRows.Close()
-			stmtImg.Close()
-			return 0, 0, err
-		}
-		if _, err = stmtImg.Exec(id, url, rend, lpath, ct, bsize, sha, hstatus, dlAt, lerr); err != nil {
-			imgRows.Close()
-			stmtImg.Close()
-			return 0, 0, err
-		}
-		imagesCopied++
-	}
-	imgRows.Close()
-	stmtImg.Close()
-
-	// Copy legacy price_history
-	phRows, err := oldDB.Query(`SELECT id, product_id, observed_at, price_now, price_was, discount_desc, promo_labels_json FROM price_history`)
-	if err != nil {
-		return 0, 0, fmt.Errorf("read legacy price_history: %w", err)
-	}
-	stmtPH, err := tx.Prepare(`
-		INSERT INTO legacy_ah_price_history (id, sku, observed_at, price_now_cents, price_was_cents, discount_desc, promo_labels_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING
-	`)
-	if err != nil {
-		phRows.Close()
-		return 0, 0, err
-	}
-	for phRows.Next() {
-		var id, sku int64
-		var obsAt string
-		var pNow, pWas sql.NullFloat64
-		var dDesc, pLbls sql.NullString
-		if err = phRows.Scan(&id, &sku, &obsAt, &pNow, &pWas, &dDesc, &pLbls); err != nil {
-			phRows.Close()
-			stmtPH.Close()
-			return 0, 0, err
-		}
-		var nowC, wasC any
-		if pNow.Valid {
-			nowC = int64(pNow.Float64*100.0 + 0.5)
-		}
-		if pWas.Valid {
-			wasC = int64(pWas.Float64*100.0 + 0.5)
-		}
-		if _, err = stmtPH.Exec(id, sku, obsAt, nowC, wasC, dDesc, pLbls); err != nil {
-			phRows.Close()
-			stmtPH.Close()
-			return 0, 0, err
-		}
-		priceRowsCopied++
-	}
-	phRows.Close()
-	stmtPH.Close()
-
-	if err = tx.Commit(); err != nil {
-		return 0, 0, err
-	}
-	return imagesCopied, priceRowsCopied, nil
 }
 
 // ReplaceExternalIntervals atomically replaces all intervals for one external source.
