@@ -2,7 +2,6 @@ package ahapi
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,7 +15,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
@@ -121,10 +119,8 @@ var ErrRateLimited = errors.New("rate limited or blocked by AH (HTTP 403/429)")
 
 type Client struct {
 	httpClient *http.Client
-
-	mu        sync.Mutex
-	token     string
-	expiresAt time.Time
+	token      string
+	expiresAt  time.Time
 }
 
 func NewClient() *Client {
@@ -134,13 +130,9 @@ func NewClient() *Client {
 }
 
 func (c *Client) ensureToken(ctx context.Context, force bool) (string, error) {
-	c.mu.Lock()
 	if !force && c.token != "" && time.Now().Before(c.expiresAt.Add(-5*time.Minute)) {
-		tok := c.token
-		c.mu.Unlock()
-		return tok, nil
+		return c.token, nil
 	}
-	c.mu.Unlock()
 
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
@@ -193,10 +185,8 @@ func (c *Client) ensureToken(ctx context.Context, force bool) (string, error) {
 		if out.ExpiresIn <= 0 {
 			out.ExpiresIn = 3600
 		}
-		c.mu.Lock()
 		c.token = out.AccessToken
 		c.expiresAt = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
-		c.mu.Unlock()
 		return out.AccessToken, nil
 	}
 	return "", fmt.Errorf("auth failed after retries: %w", lastErr)
@@ -219,7 +209,6 @@ func (c *Client) doGraphQL(ctx context.Context, payload map[string]any) ([]byte,
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Accept-Encoding", "gzip")
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("x-application", "AHWEBSHOP")
 
@@ -233,15 +222,7 @@ func (c *Client) doGraphQL(ctx context.Context, payload map[string]any) ([]byte,
 			}
 			continue
 		}
-		var reader io.Reader = resp.Body
-		if resp.Header.Get("Content-Encoding") == "gzip" {
-			gz, gzErr := gzip.NewReader(resp.Body)
-			if gzErr == nil {
-				defer gz.Close()
-				reader = gz
-			}
-		}
-		body, readErr := io.ReadAll(reader)
+		body, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
 			lastErr = readErr
@@ -271,7 +252,6 @@ func (c *Client) doGraphQL(ctx context.Context, payload map[string]any) ([]byte,
 	return nil, fmt.Errorf("GraphQL exhausted retries: %w", lastErr)
 }
 
-// Strict wire types for AH GraphQL response so unexpected type/field changes fail loudly.
 type gqlError struct {
 	Message string `json:"message"`
 }
@@ -401,7 +381,7 @@ type SearchPageResult struct {
 	Products   []DecodedProduct
 }
 
-// FetchSearchPage fetches one GraphQL search page with strict unknown-field checking.
+// FetchSearchPage fetches one GraphQL search page.
 func (c *Client) FetchSearchPage(ctx context.Context, page, size int) (*SearchPageResult, error) {
 	body, err := c.doGraphQL(ctx, map[string]any{
 		"query":     searchQuery,
@@ -435,7 +415,7 @@ func (c *Client) FetchSearchPage(ctx context.Context, page, size int) (*SearchPa
 		Products:   make([]DecodedProduct, 0, len(envelope.Data.SearchProducts.Products)),
 	}
 	for i, raw := range envelope.Data.SearchProducts.Products {
-		dp, err := decodeStrictGQLProduct(raw)
+		dp, err := decodeGQLProduct(raw)
 		if err != nil {
 			return nil, fmt.Errorf("page %d item %d: %w", page, i, err)
 		}
@@ -484,7 +464,7 @@ func (c *Client) BatchFetchProducts(ctx context.Context, skus []int64) (map[int6
 			res[sku] = nil
 			continue
 		}
-		dp, err := decodeStrictGQLProduct(raw)
+		dp, err := decodeGQLProduct(raw)
 		if err != nil {
 			return nil, fmt.Errorf("batch verify sku %d: %w", sku, err)
 		}
@@ -503,6 +483,47 @@ type BonusEnrichment struct {
 	StructuredLabels       []*ahv1.StructuredDiscountLabel
 }
 
+// getREST fetches one AH REST v2 URL, retrying network errors and server errors.
+func (c *Client) getREST(ctx context.Context, u string) (body []byte, status int, err error) {
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 2 * time.Second):
+			}
+		}
+		tok, tokErr := c.ensureToken(ctx, false)
+		if tokErr != nil {
+			return nil, 0, tokErr
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if reqErr != nil {
+			return nil, 0, reqErr
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("X-Application", "AHWEBSHOP")
+		req.Header.Set("User-Agent", "Appie/8.22.3")
+		req.Header.Set("Accept", "application/json")
+
+		resp, doErr := c.httpClient.Do(req)
+		if doErr != nil {
+			status, err = 0, doErr
+			continue
+		}
+		body, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		status = resp.StatusCode
+		if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+			return nil, status, fmt.Errorf("%w on REST v2 (HTTP %d)", ErrRateLimited, status)
+		}
+		if err == nil && status < 500 {
+			return body, status, nil
+		}
+	}
+	return body, status, err
+}
+
 // FetchBonusEnrichmentsByTaxonomies sweeps AH REST v2 across top-level taxonomies to fetch
 // bonusStartDate, bonusEndDate, bonusPeriodDescription ("vanaf maandag"), and structured discountLabels.
 func (c *Client) FetchBonusEnrichmentsByTaxonomies(ctx context.Context, taxonomyIDs []int64, delay time.Duration) (map[int64]*BonusEnrichment, int, error) {
@@ -518,37 +539,16 @@ func (c *Client) FetchBonusEnrichmentsByTaxonomies(ctx context.Context, taxonomy
 				case <-time.After(delay):
 				}
 			}
-			tok, err := c.ensureToken(ctx, false)
-			if err != nil {
-				return result, requests, err
-			}
-			u := fmt.Sprintf("%s?taxonomyId=%d&size=100&page=%d", RestSearchV2, taxID, page)
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-			if err != nil {
-				return result, requests, err
-			}
-			req.Header.Set("Authorization", "Bearer "+tok)
-			req.Header.Set("X-Application", "AHWEBSHOP")
-			req.Header.Set("User-Agent", "Appie/8.22.3")
-			req.Header.Set("Accept", "application/json")
-
-			resp, err := c.httpClient.Do(req)
 			requests++
+			body, status, err := c.getREST(ctx, fmt.Sprintf("%s?taxonomyId=%d&size=100&page=%d", RestSearchV2, taxID, page))
 			if err != nil {
-				break
+				return result, requests, err
 			}
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-
-			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-				return result, requests, fmt.Errorf("%w on REST v2 (HTTP %d)", ErrRateLimited, resp.StatusCode)
+			if status == http.StatusBadRequest {
+				break // Reached REST v2 page cap for this taxonomy.
 			}
-			if resp.StatusCode == http.StatusBadRequest {
-				// Reached REST v2 page cap for this taxonomy.
-				break
-			}
-			if resp.StatusCode != http.StatusOK {
-				break
+			if status != http.StatusOK {
+				return result, requests, fmt.Errorf("REST v2 tax=%d page=%d: HTTP %d", taxID, page, status)
 			}
 
 			var rpage struct {
@@ -651,12 +651,10 @@ func ApplyBonusEnrichment(snap *ahv1.ProductSnapshot, enr *BonusEnrichment) {
 	pack.ComputeUnitPrices(snap.Price, snap.Pack)
 }
 
-func decodeStrictGQLProduct(raw json.RawMessage) (DecodedProduct, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
+func decodeGQLProduct(raw json.RawMessage) (DecodedProduct, error) {
 	var gp gqlProduct
-	if err := dec.Decode(&gp); err != nil {
-		return DecodedProduct{}, fmt.Errorf("strict AH GraphQL schema decode failed (API drift?): %w", err)
+	if err := json.Unmarshal(raw, &gp); err != nil {
+		return DecodedProduct{}, fmt.Errorf("decode AH product: %w", err)
 	}
 	if gp.ID <= 0 {
 		return DecodedProduct{}, errors.New("product missing positive id")

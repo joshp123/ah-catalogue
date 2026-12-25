@@ -132,12 +132,11 @@ CREATE INDEX IF NOT EXISTS idx_pc_category ON product_current (category);
 CREATE INDEX IF NOT EXISTS idx_pc_brand ON product_current (brand);
 CREATE INDEX IF NOT EXISTS idx_pc_gtin ON product_current (gtin);
 
--- Canonical clean view for downstream consumers (vivino, mealplan, sites).
+-- For reading by hand and from the mealplan repo.
 CREATE VIEW IF NOT EXISTS current_products AS
 SELECT * FROM product_current;
 
--- Backwards-compatible view matching the legacy products table column names so
--- vivino_sync.py and mealplan/tools/ah-products/match.py keep reading seamlessly.
+-- The same rows under the column names that mealplan's match.py reads.
 CREATE VIEW IF NOT EXISTS products AS
 SELECT
   sku AS id,
@@ -307,13 +306,13 @@ func (s *Store) StartScan(scope, queryVersion string) (int64, error) {
 type FetchItem struct {
 	Pos      int
 	SKU      int64
-	Result   string // "found", "not_found", "unknown"
+	Result   string // "found" or "not_found"
 	Snapshot *ahv1.ProductSnapshot
 	RawJSON  string
 }
 
 // RecordFetch commits one fetch, its content-addressed payloads, and its observations in a single transaction.
-func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal *int, outcome string, items []FetchItem) (newPayloads int, err error) {
+func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal *int, items []FetchItem) (newPayloads int, err error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -330,8 +329,8 @@ func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal 
 		rep = *reportedTotal
 	}
 	res, err := tx.Exec(
-		`INSERT INTO fetch (scan_id, method, locator, fetched_at, reported_total, returned, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		scanID, method, locator, now, rep, len(items), outcome,
+		`INSERT INTO fetch (scan_id, method, locator, fetched_at, reported_total, returned, outcome) VALUES (?, ?, ?, ?, ?, ?, 'ok')`,
+		scanID, method, locator, now, rep, len(items),
 	)
 	if err != nil {
 		return 0, err
@@ -359,7 +358,7 @@ func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal 
 	}
 	defer stmtInsObs.Close()
 
-	stmtInsImg, err := tx.Prepare(`INSERT INTO images (image_id, url, rendition) VALUES (?, ?, 'large') ON CONFLICT(image_id) DO NOTHING`)
+	stmtInsImg, err := tx.Prepare(`INSERT INTO images (image_id, url) VALUES (?, ?) ON CONFLICT(image_id) DO NOTHING`)
 	if err != nil {
 		return 0, err
 	}
@@ -612,7 +611,7 @@ func (s *Store) FinishScan(scanID int64, outcome string, uniqueSKUs, newPayloads
 	return tx.Commit()
 }
 
-// LatestRevForSKU looks up the latest payload rev written during scanID for sku.
+// LatestRevsForScan returns the last payload rev recorded for each SKU found in the scan.
 func (s *Store) LatestRevsForScan(scanID int64) (map[int64]int64, error) {
 	rows, err := s.DB.Query(`
 		SELECT o.sku, o.rev
@@ -722,7 +721,7 @@ type AhprijsindexResult struct {
 }
 
 // PendingAhprijsindexSKUs returns SKUs not yet recorded in ahprijsindex_fetch_log.
-// Active SKUs are returned first (ordered by shop_type='AH' first), followed by historical SKUs when includeHistorical is true.
+// AH's own products come first, active before inactive, followed by historical SKUs when includeHistorical is true.
 func (s *Store) PendingAhprijsindexSKUs(includeHistorical bool, limit int) ([]int64, error) {
 	q := `
 		SELECT pc.sku

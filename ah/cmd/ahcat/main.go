@@ -28,6 +28,14 @@ import (
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
+// Pacing of the nightly sync, so that AH doesn't block it.
+const (
+	graphQLDelay = 400 * time.Millisecond
+	restDelay    = 150 * time.Millisecond
+	imageDelay   = time.Second / 8
+	imageWorkers = 4
+)
+
 func defaultBaseDir() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "grocery-catalogue")
@@ -50,7 +58,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-catalog|sync-images|sync-all|backfill|status|parse-ah-emails|export-site|serve> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-all|backfill|status|parse-ah-emails|export-site|serve> [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -63,37 +71,13 @@ func main() {
 	var err error
 
 	switch cmd {
-	case "sync-catalog":
-		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		delayMs := fs.Int("delay-ms", 400, "Delay between GraphQL pages (ms)")
-		restDelayMs := fs.Int("rest-delay-ms", 150, "Delay between REST v2 bonus enrichment pages (ms)")
-		skipBonusDates := fs.Bool("skip-bonus-dates", false, "Skip REST v2 bonus date enrichment")
-		maxPages := fs.Int("max-pages", 0, "Max GraphQL pages (0 = full sweep)")
-		_ = fs.Parse(args)
-		err = runSyncCatalog(ctx, *dbPath, time.Duration(*delayMs)*time.Millisecond, time.Duration(*restDelayMs)*time.Millisecond, *skipBonusDates, *maxPages)
-
-	case "sync-images":
-		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-		dbPath := fs.String("db", defaultDB, "SQLite DB path")
-		imagesDir := fs.String("images-dir", defaultImages, "Local images directory")
-		workers := fs.Int("workers", 4, "Concurrent image download workers")
-		rateLimit := fs.Float64("rate-limit", 8.0, "Max image requests/second")
-		maxImages := fs.Int("max-images", 0, "Max images to download (0 = all pending)")
-		_ = fs.Parse(args)
-		err = runSyncImages(ctx, *dbPath, *imagesDir, *workers, *rateLimit, *maxImages)
-
 	case "sync-all":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		imagesDir := fs.String("images-dir", defaultImages, "Local images directory")
-		delayMs := fs.Int("delay-ms", 400, "Delay between GraphQL pages (ms)")
-		restDelayMs := fs.Int("rest-delay-ms", 150, "Delay between REST v2 bonus enrichment pages (ms)")
-		workers := fs.Int("workers", 4, "Image workers")
-		rateLimit := fs.Float64("rate-limit", 8.0, "Image rate limit (req/s)")
 		_ = fs.Parse(args)
-		if err = runSyncCatalog(ctx, *dbPath, time.Duration(*delayMs)*time.Millisecond, time.Duration(*restDelayMs)*time.Millisecond, false, 0); err == nil {
-			err = runSyncImages(ctx, *dbPath, *imagesDir, *workers, *rateLimit, 0)
+		if err = runSyncCatalog(ctx, *dbPath); err == nil {
+			err = runSyncImages(ctx, *dbPath, *imagesDir)
 		}
 
 	case "backfill":
@@ -172,16 +156,16 @@ func main() {
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-		if errors.Is(err, ahapi.ErrRateLimited) {
-			os.Exit(2)
-		}
 		os.Exit(1)
 	}
 }
 
-func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Duration, skipBonusDates bool, maxPages int) error {
+func runSyncCatalog(ctx context.Context, dbPath string) error {
 	lock, err := acquireLock(filepath.Join(filepath.Dir(dbPath), ".sync.lock"))
 	if err != nil {
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("take sync lock: %w", err)
+		}
 		fmt.Fprintln(os.Stderr, "Another ahcat sync is already active; exiting.")
 		return nil
 	}
@@ -208,7 +192,6 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 	totalFound := 0
 	pagesFetched := 0
 	newPayloads := 0
-	completeSweep := false
 
 	failScan := func(outcome, reason string) error {
 		_ = st.FinishScan(scanID, outcome, len(seen), newPayloads, 0, reason, nil, nil, nil)
@@ -217,9 +200,6 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 
 	// Phase 1: GraphQL search sweep
 	for page := 0; ; page++ {
-		if maxPages > 0 && pagesFetched >= maxPages {
-			break
-		}
 		res, err := client.FetchSearchPage(ctx, page, ahapi.PageSize)
 		if err != nil {
 			return failScan("failed", fmt.Sprintf("page %d: %v", page, err))
@@ -228,9 +208,6 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 			totalFound = res.TotalFound
 		}
 		if len(res.Products) == 0 {
-			if maxPages == 0 {
-				completeSweep = true
-			}
 			break
 		}
 		items := make([]store.FetchItem, 0, len(res.Products))
@@ -244,7 +221,7 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 			})
 		}
 		rf := res.TotalFound
-		np, err := st.RecordFetch(scanID, "gql_search", fmt.Sprintf("page=%d&size=%d", page, ahapi.PageSize), &rf, "ok", items)
+		np, err := st.RecordFetch(scanID, "gql_search", fmt.Sprintf("page=%d&size=%d", page, ahapi.PageSize), &rf, items)
 		if err != nil {
 			return failScan("failed", fmt.Sprintf("record page %d: %v", page, err))
 		}
@@ -255,23 +232,16 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 			fmt.Printf("[catalog] page %d/%d | unique=%d | new_payloads=%d\n", page+1, estPages, len(seen), newPayloads)
 		}
 		if len(res.Products) < ahapi.PageSize {
-			if maxPages == 0 {
-				completeSweep = true
-			}
 			break
 		}
-		if delay > 0 {
-			time.Sleep(delay)
-		}
+		time.Sleep(graphQLDelay)
 	}
 
 	// Phase 2: Batch-verify any previously active SKUs missed by pagination drift (25 SKUs/call).
 	var missing []int64
-	if completeSweep && len(knownActive) > 0 {
-		for _, sku := range knownActive {
-			if _, ok := seen[sku]; !ok {
-				missing = append(missing, sku)
-			}
+	for _, sku := range knownActive {
+		if _, ok := seen[sku]; !ok {
+			missing = append(missing, sku)
 		}
 	}
 	confirmedNotFound := make(map[int64]bool)
@@ -297,21 +267,19 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 				}
 				verifiedMissing++
 			}
-			np, err := st.RecordFetch(scanID, "gql_batch_verify", fmt.Sprintf("batch=%d..%d", i, end-1), nil, "ok", items)
+			np, err := st.RecordFetch(scanID, "gql_batch_verify", fmt.Sprintf("batch=%d..%d", i, end-1), nil, items)
 			if err != nil {
 				return failScan("partial", fmt.Sprintf("record batch verify: %v", err))
 			}
 			newPayloads += np
-			if delay > 0 {
-				time.Sleep(delay / 2)
-			}
+			time.Sleep(graphQLDelay / 2)
 		}
 		fmt.Printf("[catalog] verified %d missing SKUs: %d still live (pagination drift rescued), %d confirmed gone\n",
 			verifiedMissing, verifiedMissing-len(confirmedNotFound), len(confirmedNotFound))
 	}
 
 	// Phase 3: Enrich active/upcoming Bonus dates & structured discountLabels via AH REST v2.
-	if !skipBonusDates && len(topTaxonomies) > 0 {
+	if len(topTaxonomies) > 0 {
 		taxList := make([]int64, 0, len(topTaxonomies))
 		for id := range topTaxonomies {
 			taxList = append(taxList, id)
@@ -320,10 +288,10 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 		fmt.Printf("[catalog] enriching Bonus dates via REST v2 across %d top-level taxonomies...\n", len(taxList))
 		enrichMap, reqs, err := client.FetchBonusEnrichmentsByTaxonomies(ctx, taxList, restDelay)
 		if err != nil {
-			fmt.Printf("[catalog] WARN REST v2 enrichment stopped early after %d reqs (%d enriched): %v\n", reqs, len(enrichMap), err)
-		} else {
-			fmt.Printf("[catalog] REST v2 enrichment complete: %d reqs, %d Bonus SKUs enriched\n", reqs, len(enrichMap))
+			// Without the dates, next week's Bonus offers would count as active today.
+			return failScan("partial", fmt.Sprintf("bonus dates failed after %d requests: %v", reqs, err))
 		}
+		fmt.Printf("[catalog] REST v2 enrichment complete: %d reqs, %d Bonus SKUs enriched\n", reqs, len(enrichMap))
 		if len(enrichMap) > 0 {
 			var enrichedItems []store.FetchItem
 			pos := 0
@@ -340,7 +308,7 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 				pos++
 			}
 			if len(enrichedItems) > 0 {
-				np, err := st.RecordFetch(scanID, "rest_v2_bonus_enrich", fmt.Sprintf("taxonomies=%d", len(taxList)), nil, "ok", enrichedItems)
+				np, err := st.RecordFetch(scanID, "rest_v2_bonus_enrich", fmt.Sprintf("taxonomies=%d", len(taxList)), nil, enrichedItems)
 				if err != nil {
 					return failScan("partial", fmt.Sprintf("record bonus enrichment: %v", err))
 				}
@@ -349,12 +317,9 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 		}
 	}
 
-	// Acceptance gate: partial/capped runs NEVER overwrite product_current.
-	if !completeSweep || (totalFound > 1000 && float64(len(seen)) < float64(totalFound)*0.95) {
-		reason := fmt.Sprintf("incomplete scan: seen=%d totalFound=%d maxPages=%d", len(seen), totalFound, maxPages)
-		_ = st.FinishScan(scanID, "partial", len(seen), newPayloads, verifiedMissing, reason, nil, nil, nil)
-		fmt.Printf("[catalog] PARTIAL (not promoted to product_current): %s\n", reason)
-		return nil
+	// Acceptance gate: an incomplete sweep never overwrites product_current.
+	if totalFound > 1000 && float64(len(seen)) < float64(totalFound)*0.95 {
+		return failScan("partial", fmt.Sprintf("incomplete scan: seen=%d totalFound=%d", len(seen), totalFound))
 	}
 
 	revs, err := st.LatestRevsForScan(scanID)
@@ -373,18 +338,14 @@ func runSyncCatalog(ctx context.Context, dbPath string, delay, restDelay time.Du
 	return nil
 }
 
-func runSyncImages(ctx context.Context, dbPath, imagesDir string, workers int, rateLimit float64, maxImages int) error {
+func runSyncImages(ctx context.Context, dbPath, imagesDir string) error {
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
-	q := `SELECT image_id, url FROM images WHERE downloaded_at IS NULL AND (http_status IS NULL OR http_status != 404) ORDER BY image_id`
-	if maxImages > 0 {
-		q += fmt.Sprintf(" LIMIT %d", maxImages)
-	}
-	rows, err := st.DB.Query(q)
+	rows, err := st.DB.Query(`SELECT image_id, url FROM images WHERE downloaded_at IS NULL AND (http_status IS NULL OR http_status != 404) ORDER BY image_id`)
 	if err != nil {
 		return err
 	}
@@ -401,11 +362,14 @@ func runSyncImages(ctx context.Context, dbPath, imagesDir string, workers int, r
 		jobs = append(jobs, j)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	if len(jobs) == 0 {
 		fmt.Println("[images] 0 pending images; nothing to do.")
 		return nil
 	}
-	fmt.Printf("[images] downloading %d pending images (workers=%d rate=%.1f/s)...\n", len(jobs), workers, rateLimit)
+	fmt.Printf("[images] downloading %d pending images ...\n", len(jobs))
 
 	client := ahapi.NewClient()
 	jobCh := make(chan imgJob, len(jobs))
@@ -420,11 +384,11 @@ func runSyncImages(ctx context.Context, dbPath, imagesDir string, workers int, r
 	}
 	resCh := make(chan imgRes, len(jobs))
 	var stopFlag atomic.Bool
-	ticker := time.NewTicker(time.Duration(float64(time.Second) / rateLimit))
+	ticker := time.NewTicker(imageDelay)
 	defer ticker.Stop()
 
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
+	for w := 0; w < imageWorkers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -450,17 +414,11 @@ func runSyncImages(ctx context.Context, dbPath, imagesDir string, workers int, r
 					resCh <- imgRes{id: j.id, status: status, errStr: es}
 					continue
 				}
-				ext := extForImage(data, ct)
-				shard := strings.ToLower(j.id[:min(2, len(j.id))])
-				dir := filepath.Join(imagesDir, shard)
-				_ = os.MkdirAll(dir, 0o755)
-				finalPath := filepath.Join(dir, j.id+ext)
-				tmpPath := filepath.Join(dir, "."+j.id+".tmp")
-				if wErr := os.WriteFile(tmpPath, data, 0o644); wErr != nil {
+				finalPath, wErr := saveImage(imagesDir, j.id, data)
+				if wErr != nil {
 					resCh <- imgRes{id: j.id, status: status, errStr: wErr.Error()}
 					continue
 				}
-				_ = os.Rename(tmpPath, finalPath)
 				sum := sha256.Sum256(data)
 				resCh <- imgRes{id: j.id, path: finalPath, ct: ct, sha: hex.EncodeToString(sum[:]), size: len(data), status: status}
 			}
@@ -472,42 +430,55 @@ func runSyncImages(ctx context.Context, dbPath, imagesDir string, workers int, r
 	}()
 
 	okCnt, failCnt := 0, 0
+	var dbErr error
 	for r := range resCh {
 		if r.path != "" {
-			_, _ = st.DB.Exec(
+			_, err = st.DB.Exec(
 				`UPDATE images SET local_path=?, content_type=?, byte_size=?, sha256=?, http_status=?, downloaded_at=?, last_error=NULL WHERE image_id=?`,
 				r.path, r.ct, r.size, r.sha, r.status, store.UTCNow(), r.id,
 			)
 			okCnt++
 		} else {
-			_, _ = st.DB.Exec(
+			_, err = st.DB.Exec(
 				`UPDATE images SET http_status=?, last_error=? WHERE image_id=?`,
 				r.status, r.errStr, r.id,
 			)
 			failCnt++
 		}
+		if err != nil {
+			dbErr = err
+			stopFlag.Store(true)
+		}
 	}
 	fmt.Printf("[images] DONE: ok=%d failed=%d stopped=%v\n", okCnt, failCnt, stopFlag.Load())
+	if dbErr != nil {
+		return fmt.Errorf("record images: %w", dbErr)
+	}
 	if stopFlag.Load() {
 		return ahapi.ErrRateLimited
 	}
 	return nil
 }
 
-func extForImage(data []byte, ct string) string {
-	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-		return ".webp"
+// saveImage writes one image to <dir>/<first two characters of id>/<id>.<ext> and returns the path.
+func saveImage(imagesDir, id string, data []byte) (string, error) {
+	ext := ".jpg"
+	switch http.DetectContentType(data) {
+	case "image/webp":
+		ext = ".webp"
+	case "image/png":
+		ext = ".png"
 	}
-	if len(data) >= 4 && data[0] == 0x89 && string(data[1:4]) == "PNG" {
-		return ".png"
+	dir := filepath.Join(imagesDir, strings.ToLower(id[:min(2, len(id))]))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
 	}
-	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
-		return ".jpg"
+	path := filepath.Join(dir, id+ext)
+	tmp := filepath.Join(dir, "."+id+".tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return "", err
 	}
-	if strings.Contains(strings.ToLower(ct), "webp") {
-		return ".webp"
-	}
-	return ".jpg"
+	return path, os.Rename(tmp, path)
 }
 
 func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, includeHistorical bool, maxSKUs int, skusArg string) error {
@@ -549,25 +520,27 @@ func runBackfill(ctx context.Context, dbPath, sourcesArg string, workers int, in
 }
 
 func runStatus(dbPath string) error {
+	fi, err := os.Stat(dbPath) // store.Open would create a missing database
+	if err != nil {
+		return err
+	}
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
-	fi, _ := os.Stat(dbPath)
-	sizeMB := 0.0
-	if fi != nil {
-		sizeMB = float64(fi.Size()) / (1024 * 1024)
-	}
+	var queryErr error
 	count := func(q string) int {
 		var n int
-		_ = st.DB.QueryRow(q).Scan(&n)
+		if err := st.DB.QueryRow(q).Scan(&n); err != nil && queryErr == nil {
+			queryErr = err
+		}
 		return n
 	}
 	out := map[string]any{
 		"db_path":               dbPath,
-		"db_size_mb":            fmt.Sprintf("%.2f", sizeMB),
+		"db_size_mb":            fmt.Sprintf("%.2f", float64(fi.Size())/(1024*1024)),
 		"scans_total":           count(`SELECT COUNT(*) FROM scan`),
 		"scans_accepted":        count(`SELECT COUNT(*) FROM finish WHERE outcome = 'accepted'`),
 		"payload_revisions":     count(`SELECT COUNT(*) FROM payload`),
@@ -584,6 +557,9 @@ func runStatus(dbPath string) error {
 		"external_offers":       count(`SELECT COUNT(*) FROM external_offers`),
 		"external_size_changes": count(`SELECT COUNT(*) FROM external_size_changes`),
 		"ahprijsindex_fetched":  count(`SELECT COUNT(*) FROM ahprijsindex_fetch_log WHERE http_status = 200`),
+	}
+	if queryErr != nil {
+		return queryErr
 	}
 	jb, _ := json.MarshalIndent(out, "", "  ")
 	fmt.Println(string(jb))
@@ -650,11 +626,8 @@ func newSiteHandler(siteDir, publicJSON, personalJSON string) http.Handler {
 	}
 	if personalJSON != "" {
 		mux.HandleFunc("/local/personal-basket.json", serveJSONFile(personalJSON, "private, no-store"))
-	} else {
-		mux.HandleFunc("/local/", func(w http.ResponseWriter, r *http.Request) {
-			http.NotFound(w, r)
-		})
 	}
+	mux.Handle("/local/", http.NotFoundHandler()) // never serve private exports lying in the site directory
 	fs := http.FileServer(http.Dir(siteDir))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/fonts/") {
