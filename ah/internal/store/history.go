@@ -3,10 +3,6 @@ package store
 import (
 	"fmt"
 	"time"
-
-	"google.golang.org/protobuf/proto"
-
-	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
 )
 
 // maxUnseenDays is how long a product may be missing before its price in between counts as unknown.
@@ -24,8 +20,7 @@ type historyRow struct {
 }
 
 // UpdateHistory adds the accepted scans that price_history doesn't have yet: last night's, or every
-// one the first time. The scans hold a row per product per night, and any change to a product stores
-// all of it again, so an export that read them would get slower every night.
+// one the first time.
 func (s *Store) UpdateHistory() error {
 	current, done, err := s.latestHistory()
 	if err != nil {
@@ -62,7 +57,12 @@ func (s *Store) UpdateHistory() error {
 		return err
 	}
 	defer tx.Rollback()
-	payload, err := tx.Prepare(`SELECT proto_bytes FROM payload WHERE rev = ?`)
+	payload, err := tx.Prepare(`
+		SELECT p.state_json, sp.sales_unit_size
+		FROM payload p
+		JOIN spec sp ON sp.spec_rev = p.spec_rev
+		WHERE p.rev = ?
+	`)
 	if err != nil {
 		return err
 	}
@@ -90,11 +90,11 @@ func (s *Store) UpdateHistory() error {
 			old, known := current[sku]
 			next := old
 			if !known || rev != old.rev {
-				var raw []byte
-				if err := payload.QueryRow(rev).Scan(&raw); err != nil {
+				var stateJSON, size string
+				if err := payload.QueryRow(rev).Scan(&stateJSON, &size); err != nil {
 					return fmt.Errorf("payload %d: %w", rev, err)
 				}
-				if next, err = priceOf(raw); err != nil {
+				if next, err = priceFromState(stateJSON, size); err != nil {
 					return fmt.Errorf("payload %d: %w", rev, err)
 				}
 			}
@@ -145,25 +145,6 @@ func (s *Store) latestHistory() (map[int64]historyRow, int64, error) {
 
 func (r historyRow) samePrice(o historyRow) bool {
 	return r.cents == o.cents && r.size == o.size && r.offerCents == o.offerCents && r.offerFrom == o.offerFrom && r.offerEnd == o.offerEnd
-}
-
-// priceOf reads the price, pack size and public Bonus offer from a stored product.
-func priceOf(raw []byte) (historyRow, error) {
-	var snap ahv1.ProductSnapshot
-	if err := proto.Unmarshal(raw, &snap); err != nil {
-		return historyRow{}, err
-	}
-	price := snap.GetPrice()
-	r := historyRow{cents: int(price.GetWasCents()), size: snap.GetPack().GetSalesUnitSize()}
-	if r.cents <= 0 {
-		r.cents = int(price.GetNowCents())
-	}
-	d := price.GetDiscount()
-	open := d.GetEligibility() == ahv1.PromoEligibility_PROMO_ELIGIBILITY_PUBLIC || d.GetEligibility() == ahv1.PromoEligibility_PROMO_ELIGIBILITY_ONLINE_ONLY
-	if eff := int(d.GetEffectiveUnitPriceCents()); open && eff > 0 && eff < r.cents {
-		r.offerCents, r.offerFrom, r.offerEnd = eff, d.GetBonusStartDate(), d.GetBonusEndDate()
-	}
-	return r, nil
 }
 
 func daysBetween(from, to string) int {

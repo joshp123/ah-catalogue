@@ -189,6 +189,19 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 		t.Errorf("karnemelk: new %v, first seen %q", karnemelk.IsNew, karnemelk.FirstSeen)
 	}
 
+	// Verify Bonus enrichment merged in memory (no Phase 1 + Phase 3 duplicate payloads)
+	// and price change on SKU 1 reused its single static spec.
+	var specCount, payloadCount int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM spec`).Scan(&specCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM payload`).Scan(&payloadCount); err != nil {
+		t.Fatal(err)
+	}
+	if specCount != 2 || payloadCount != 3 {
+		t.Errorf("got specs=%d payloads=%d, want 2 specs and 3 payloads (no Phase 3 duplicates)", specCount, payloadCount)
+	}
+
 	if _, _, err := export.ExportSite(st, export.Options{Today: now.AddDate(0, 0, 2)}); err == nil {
 		t.Error("two days without a sync, and the old prices were exported as today's")
 	}

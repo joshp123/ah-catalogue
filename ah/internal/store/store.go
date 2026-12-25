@@ -1,9 +1,7 @@
 package store
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +10,6 @@ import (
 	"time"
 
 	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
-	"google.golang.org/protobuf/proto"
 	_ "modernc.org/sqlite"
 )
 
@@ -42,14 +39,25 @@ CREATE TABLE IF NOT EXISTS fetch (
   UNIQUE (scan_id, method, locator)
 ) STRICT;
 
--- Content-addressed per-SKU protobuf + raw JSON snapshots.
-CREATE TABLE IF NOT EXISTS payload (
-  rev INTEGER PRIMARY KEY AUTOINCREMENT,
+-- Content-addressed static product specs (verbatim AH GraphQL JSON minus volatile price/availability keys, zstd-compressed).
+CREATE TABLE IF NOT EXISTS spec (
+  spec_rev INTEGER PRIMARY KEY AUTOINCREMENT,
   sku INTEGER NOT NULL,
   content_hash TEXT NOT NULL,
   first_observed_at TEXT NOT NULL,
-  proto_bytes BLOB NOT NULL,
-  raw_json TEXT NOT NULL,
+  sales_unit_size TEXT NOT NULL,
+  spec_json_zstd BLOB NOT NULL,
+  UNIQUE (sku, content_hash)
+) STRICT;
+
+-- Content-addressed per-scan dynamic state (verbatim volatile GraphQL JSON + REST v2 Bonus enrichment), referencing spec.
+CREATE TABLE IF NOT EXISTS payload (
+  rev INTEGER PRIMARY KEY AUTOINCREMENT,
+  sku INTEGER NOT NULL,
+  spec_rev INTEGER NOT NULL REFERENCES spec(spec_rev),
+  content_hash TEXT NOT NULL,
+  first_observed_at TEXT NOT NULL,
+  state_json TEXT NOT NULL,
   UNIQUE (sku, content_hash)
 ) STRICT;
 
@@ -216,7 +224,6 @@ CREATE TABLE IF NOT EXISTS external_price_intervals (
   unit_basis TEXT,
   unit_price_eur REAL,
   observations INTEGER NOT NULL DEFAULT 1,
-  proto_bytes BLOB NOT NULL,
   PRIMARY KEY (source, sku, valid_from)
 ) STRICT;
 
@@ -235,7 +242,7 @@ CREATE TABLE IF NOT EXISTS external_offers (
   title TEXT,
   brand TEXT,
   unit_size TEXT,
-  proto_bytes BLOB NOT NULL,
+  tiered_offer_json TEXT,
   PRIMARY KEY (source, offer_key, valid_from)
 ) STRICT;
 
@@ -253,7 +260,6 @@ CREATE TABLE IF NOT EXISTS external_size_changes (
   detection_method TEXT NOT NULL,
   title TEXT,
   brand TEXT,
-  proto_bytes BLOB NOT NULL,
   PRIMARY KEY (source, sku, changed_date, old_size)
 ) STRICT;
 
@@ -275,7 +281,6 @@ CREATE TABLE IF NOT EXISTS external_cpi_monthly (
   month TEXT NOT NULL,
   index_value REAL NOT NULL,
   yoy_pct REAL,
-  proto_bytes BLOB NOT NULL,
   PRIMARY KEY (table_id, category_code, month)
 ) STRICT;
 `
@@ -327,11 +332,31 @@ type FetchItem struct {
 	RawJSON  string
 }
 
-// RecordFetch commits one fetch, its content-addressed payloads, and its observations in a single transaction.
+type PendingFetch struct {
+	Method        string
+	Locator       string
+	FetchedAt     string
+	ReportedTotal *int
+	Items         []FetchItem
+}
+
+// RecordFetch commits one fetch, its content-addressed specs/payloads, and its observations in a single transaction.
 func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal *int, items []FetchItem) (newPayloads int, err error) {
+	_, np, err := s.RecordScanFetches(scanID, []PendingFetch{{
+		Method:        method,
+		Locator:       locator,
+		FetchedAt:     UTCNow(),
+		ReportedTotal: reportedTotal,
+		Items:         items,
+	}})
+	return np, err
+}
+
+// RecordScanFetches commits all fetches of a scan (already enriched in memory) in one atomic transaction.
+func (s *Store) RecordScanFetches(scanID int64, fetches []PendingFetch) (newSpecs, newPayloads int, err error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer func() {
 		if err != nil {
@@ -339,94 +364,139 @@ func (s *Store) RecordFetch(scanID int64, method, locator string, reportedTotal 
 		}
 	}()
 
-	now := UTCNow()
-	var rep any
-	if reportedTotal != nil {
-		rep = *reportedTotal
-	}
-	res, err := tx.Exec(
-		`INSERT INTO fetch (scan_id, method, locator, fetched_at, reported_total, returned, outcome) VALUES (?, ?, ?, ?, ?, ?, 'ok')`,
-		scanID, method, locator, now, rep, len(items),
-	)
+	stmtInsFetch, err := tx.Prepare(`INSERT INTO fetch (scan_id, method, locator, fetched_at, reported_total, returned, outcome) VALUES (?, ?, ?, ?, ?, ?, 'ok')`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	fetchID, err := res.LastInsertId()
+	defer stmtInsFetch.Close()
+
+	stmtFindSpec, err := tx.Prepare(`SELECT spec_rev FROM spec WHERE sku = ? AND content_hash = ?`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
+	defer stmtFindSpec.Close()
+
+	stmtInsSpec, err := tx.Prepare(`INSERT INTO spec (sku, content_hash, first_observed_at, sales_unit_size, spec_json_zstd) VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer stmtInsSpec.Close()
 
 	stmtFindPayload, err := tx.Prepare(`SELECT rev FROM payload WHERE sku = ? AND content_hash = ?`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer stmtFindPayload.Close()
 
-	stmtInsPayload, err := tx.Prepare(`INSERT INTO payload (sku, content_hash, first_observed_at, proto_bytes, raw_json) VALUES (?, ?, ?, ?, ?)`)
+	stmtInsPayload, err := tx.Prepare(`INSERT INTO payload (sku, spec_rev, content_hash, first_observed_at, state_json) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer stmtInsPayload.Close()
 
 	stmtInsObs, err := tx.Prepare(`INSERT INTO observation (fetch_id, pos, sku, rev, result) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer stmtInsObs.Close()
 
 	stmtInsImg, err := tx.Prepare(`INSERT INTO images (image_id, url) VALUES (?, ?) ON CONFLICT(image_id) DO NOTHING`)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer stmtInsImg.Close()
 
-	for _, it := range items {
-		if it.Result != "found" {
-			if _, err = stmtInsObs.Exec(fetchID, it.Pos, it.SKU, nil, it.Result); err != nil {
-				return 0, err
-			}
-			continue
-		}
-		pbBytes, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(it.Snapshot)
-		if mErr != nil {
-			err = fmt.Errorf("marshal proto sku %d: %w", it.SKU, mErr)
-			return 0, err
-		}
-		sum := sha256.Sum256(pbBytes)
-		hashHex := hex.EncodeToString(sum[:])
+	// Cache SKU -> payload rev within this scan so duplicate search hits don't re-split or re-compress.
+	skuRev := make(map[int64]int64, 24000)
 
-		var rev int64
-		qErr := stmtFindPayload.QueryRow(it.SKU, hashHex).Scan(&rev)
-		if qErr == sql.ErrNoRows {
-			pRes, iErr := stmtInsPayload.Exec(it.SKU, hashHex, now, pbBytes, it.RawJSON)
-			if iErr != nil {
-				err = iErr
-				return 0, err
-			}
-			rev, err = pRes.LastInsertId()
-			if err != nil {
-				return 0, err
-			}
-			newPayloads++
-		} else if qErr != nil {
-			err = qErr
-			return 0, err
+	for _, f := range fetches {
+		ts := f.FetchedAt
+		if ts == "" {
+			ts = UTCNow()
+		}
+		var rep any
+		if f.ReportedTotal != nil {
+			rep = *f.ReportedTotal
+		}
+		res, fErr := stmtInsFetch.Exec(scanID, f.Method, f.Locator, ts, rep, len(f.Items))
+		if fErr != nil {
+			err = fErr
+			return 0, 0, err
+		}
+		fetchID, idErr := res.LastInsertId()
+		if idErr != nil {
+			err = idErr
+			return 0, 0, err
 		}
 
-		if _, err = stmtInsObs.Exec(fetchID, it.Pos, it.SKU, rev, "found"); err != nil {
-			return 0, err
-		}
-		if it.Snapshot.PrimaryImageId != "" && it.Snapshot.PrimaryImageUrl != "" {
-			if _, err = stmtInsImg.Exec(it.Snapshot.PrimaryImageId, it.Snapshot.PrimaryImageUrl); err != nil {
-				return 0, err
+		for _, it := range f.Items {
+			if it.Result != "found" {
+				if _, err = stmtInsObs.Exec(fetchID, it.Pos, it.SKU, nil, it.Result); err != nil {
+					return 0, 0, err
+				}
+				continue
+			}
+			rev, cached := skuRev[it.SKU]
+			if !cached {
+				specHash, specZstd, salesUnit, stateHash, stateJSON, sErr := SplitPayload(it.RawJSON, it.Snapshot)
+				if sErr != nil {
+					err = fmt.Errorf("split sku %d: %w", it.SKU, sErr)
+					return 0, 0, err
+				}
+
+				var specRev int64
+				qErr := stmtFindSpec.QueryRow(it.SKU, specHash).Scan(&specRev)
+				if qErr == sql.ErrNoRows {
+					sRes, iErr := stmtInsSpec.Exec(it.SKU, specHash, ts, salesUnit, specZstd)
+					if iErr != nil {
+						err = iErr
+						return 0, 0, err
+					}
+					specRev, err = sRes.LastInsertId()
+					if err != nil {
+						return 0, 0, err
+					}
+					newSpecs++
+				} else if qErr != nil {
+					err = qErr
+					return 0, 0, err
+				}
+
+				qErr = stmtFindPayload.QueryRow(it.SKU, stateHash).Scan(&rev)
+				if qErr == sql.ErrNoRows {
+					pRes, iErr := stmtInsPayload.Exec(it.SKU, specRev, stateHash, ts, stateJSON)
+					if iErr != nil {
+						err = iErr
+						return 0, 0, err
+					}
+					rev, err = pRes.LastInsertId()
+					if err != nil {
+						return 0, 0, err
+					}
+					newPayloads++
+				} else if qErr != nil {
+					err = qErr
+					return 0, 0, err
+				}
+				skuRev[it.SKU] = rev
+
+				if it.Snapshot.PrimaryImageId != "" && it.Snapshot.PrimaryImageUrl != "" {
+					if _, err = stmtInsImg.Exec(it.Snapshot.PrimaryImageId, it.Snapshot.PrimaryImageUrl); err != nil {
+						return 0, 0, err
+					}
+				}
+			}
+
+			if _, err = stmtInsObs.Exec(fetchID, it.Pos, it.SKU, rev, "found"); err != nil {
+				return 0, 0, err
 			}
 		}
 	}
 
 	if err = tx.Commit(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return newPayloads, nil
+	return newSpecs, newPayloads, nil
 }
 
 // KnownActiveSKUs returns SKUs currently marked active in product_current.
@@ -675,13 +745,13 @@ func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.Extern
 	stmt, err := tx.Prepare(`
 		INSERT INTO external_price_intervals (
 			source, sku, valid_from, valid_until, price_cents, pack_size_raw,
-			title, brand, category, may_include_promo, observations, proto_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			title, brand, category, may_include_promo, observations
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, valid_from) DO UPDATE SET
 			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
 			pack_size_raw=excluded.pack_size_raw, title=excluded.title, brand=excluded.brand,
 			category=excluded.category, may_include_promo=excluded.may_include_promo,
-			observations=excluded.observations, proto_bytes=excluded.proto_bytes
+			observations=excluded.observations
 	`)
 	if err != nil {
 		return 0, err
@@ -690,15 +760,10 @@ func (s *Store) ReplaceExternalIntervals(source string, intervals []*ahv1.Extern
 
 	inserted := 0
 	for _, iv := range intervals {
-		pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(iv)
-		if mErr != nil {
-			err = mErr
-			return 0, err
-		}
 		if _, err = stmt.Exec(
 			source, iv.Sku, iv.ValidFrom, iv.ValidUntil, iv.PriceCents, nullStr(iv.PackSizeRaw),
 			nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), b2i(iv.MayIncludePromo),
-			iv.Observations, pb,
+			iv.Observations,
 		); err != nil {
 			return 0, err
 		}
@@ -841,12 +906,12 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 	stmtInsIv, err := tx.Prepare(`
 		INSERT INTO external_price_intervals (
 			source, sku, valid_from, valid_until, price_cents, pack_size_raw,
-			title, brand, category, may_include_promo, observations, proto_bytes
-		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+			title, brand, category, may_include_promo, observations
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
 		ON CONFLICT(source, sku, valid_from) DO UPDATE SET
 			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
 			pack_size_raw=excluded.pack_size_raw, title=excluded.title, brand=excluded.brand,
-			observations=excluded.observations, proto_bytes=excluded.proto_bytes
+			observations=excluded.observations
 	`)
 	if err != nil {
 		return err
@@ -862,11 +927,12 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 	stmtInsOff, err := tx.Prepare(`
 		INSERT INTO external_offers (
 			source, offer_key, sku, valid_from, valid_until, price_cents, price_before_cents,
-			promo_label, title, brand, unit_size, proto_bytes
+			promo_label, title, brand, unit_size, tiered_offer_json
 		) VALUES ('ahprijsindex_discounts', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, offer_key, valid_from) DO UPDATE SET
 			valid_until=excluded.valid_until, price_cents=excluded.price_cents,
-			promo_label=excluded.promo_label, unit_size=excluded.unit_size, proto_bytes=excluded.proto_bytes
+			promo_label=excluded.promo_label, unit_size=excluded.unit_size,
+			tiered_offer_json=excluded.tiered_offer_json
 	`)
 	if err != nil {
 		return err
@@ -882,11 +948,10 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 	stmtInsSC, err := tx.Prepare(`
 		INSERT INTO external_size_changes (
 			source, sku, replacement_sku, changed_date, old_size, new_size,
-			price_at_change_cents, detection_method, title, brand, proto_bytes
-		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			price_at_change_cents, detection_method, title, brand
+		) VALUES ('ahprijsindex_full', ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
-			new_size=excluded.new_size, price_at_change_cents=excluded.price_at_change_cents,
-			proto_bytes=excluded.proto_bytes
+			new_size=excluded.new_size, price_at_change_cents=excluded.price_at_change_cents
 	`)
 	if err != nil {
 		return err
@@ -904,14 +969,9 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 			return err
 		}
 		for _, iv := range r.Intervals {
-			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(iv)
-			if mErr != nil {
-				err = mErr
-				return err
-			}
 			if _, err = stmtInsIv.Exec(
 				iv.Sku, iv.ValidFrom, iv.ValidUntil, iv.PriceCents, nullStr(iv.PackSizeRaw),
-				nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), iv.Observations, pb,
+				nullStr(iv.Title), nullStr(iv.Brand), nullStr(iv.Category), iv.Observations,
 			); err != nil {
 				return err
 			}
@@ -920,14 +980,14 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 			return err
 		}
 		for _, of := range r.Offers {
-			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(of)
-			if mErr != nil {
-				err = mErr
-				return err
+			var tiered any
+			if len(of.TieredOffer) > 0 {
+				jb, _ := json.Marshal(of.TieredOffer)
+				tiered = string(jb)
 			}
 			if _, err = stmtInsOff.Exec(
 				of.OfferKey, of.Sku, of.ValidFrom, of.ValidUntil, of.PriceCents, of.PriceBeforeCents,
-				nullStr(of.PromoLabel), nullStr(of.Title), nullStr(of.Brand), nullStr(of.UnitSize), pb,
+				nullStr(of.PromoLabel), nullStr(of.Title), nullStr(of.Brand), nullStr(of.UnitSize), tiered,
 			); err != nil {
 				return err
 			}
@@ -936,14 +996,9 @@ func (s *Store) RecordAhprijsindexBatch(batch []AhprijsindexResult) error {
 			return err
 		}
 		for _, sc := range r.SizeChanges {
-			pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(sc)
-			if mErr != nil {
-				err = mErr
-				return err
-			}
 			if _, err = stmtInsSC.Exec(
 				sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
-				sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+				sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand),
 			); err != nil {
 				return err
 			}
@@ -971,13 +1026,12 @@ func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.Extern
 	stmt, err := tx.Prepare(`
 		INSERT INTO external_size_changes (
 			source, sku, replacement_sku, changed_date, old_size, new_size,
-			price_at_change_cents, detection_method, title, brand, proto_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			price_at_change_cents, detection_method, title, brand
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, sku, changed_date, old_size) DO UPDATE SET
 			replacement_sku=excluded.replacement_sku, new_size=excluded.new_size,
 			price_at_change_cents=excluded.price_at_change_cents,
-			detection_method=excluded.detection_method, title=excluded.title, brand=excluded.brand,
-			proto_bytes=excluded.proto_bytes
+			detection_method=excluded.detection_method, title=excluded.title, brand=excluded.brand
 	`)
 	if err != nil {
 		return 0, err
@@ -986,14 +1040,9 @@ func (s *Store) ReplaceExternalSizeChanges(source string, changes []*ahv1.Extern
 
 	inserted := 0
 	for _, sc := range changes {
-		pb, mErr := proto.MarshalOptions{Deterministic: true}.Marshal(sc)
-		if mErr != nil {
-			err = mErr
-			return 0, err
-		}
 		if _, err = stmt.Exec(
 			source, sc.Sku, sc.ReplacementSku, sc.ChangedDate, sc.OldSize, sc.NewSize,
-			sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand), pb,
+			sc.PriceAtChangeCents, sc.DetectionMethod, nullStr(sc.Title), nullStr(sc.Brand),
 		); err != nil {
 			return 0, err
 		}

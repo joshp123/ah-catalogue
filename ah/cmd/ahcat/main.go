@@ -56,7 +56,7 @@ func acquireLock(lockPath string) (*os.File, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-all|backfill|status|parse-ah-emails|export-site|serve> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: ahcat <sync-all|backfill|status|compact|backup|parse-ah-emails|export-site|serve> [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -97,6 +97,23 @@ func main() {
 		dbPath := fs.String("db", defaultDB, "SQLite DB path")
 		_ = fs.Parse(args)
 		err = runStatus(*dbPath)
+
+	case "compact":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		dbPath := fs.String("db", defaultDB, "SQLite DB path")
+		_ = fs.Parse(args)
+		err = runCompact(*dbPath)
+
+	case "backup":
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		dbPath := fs.String("db", defaultDB, "SQLite DB path")
+		outPath := fs.String("out", "", "Output .sqlite.zst path")
+		_ = fs.Parse(args)
+		if *outPath == "" {
+			fmt.Fprintln(os.Stderr, "--out is required")
+			os.Exit(2)
+		}
+		err = runBackup(*dbPath, *outPath)
 
 	case "parse-ah-emails":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -182,14 +199,14 @@ func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay 
 	topTaxonomies := make(map[int64]bool)
 	totalFound := 0
 	pagesFetched := 0
-	newPayloads := 0
+	var buffered []store.PendingFetch
 
 	failScan := func(outcome, reason string) error {
-		_ = st.FinishScan(scanID, outcome, len(seen), newPayloads, 0, reason, nil, nil, nil)
+		_ = st.FinishScan(scanID, outcome, len(seen), 0, 0, reason, nil, nil, nil)
 		return errors.New(reason)
 	}
 
-	// Phase 1: GraphQL search sweep
+	// Phase 1: GraphQL search sweep (buffered in memory so Phase 3 Bonus dates merge before persisting).
 	for page := 0; ; page++ {
 		res, err := client.FetchSearchPage(ctx, page, ahapi.PageSize)
 		if err != nil {
@@ -211,19 +228,21 @@ func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay 
 				topTaxonomies[dp.Snapshot.Taxonomies[0].Id] = true
 			}
 			items = append(items, store.FetchItem{
-				Pos: pos, SKU: dp.Snapshot.Sku, Result: "found", Snapshot: dp.Snapshot, RawJSON: dp.RawJSON,
+				Pos: pos, SKU: dp.Snapshot.Sku, Result: "found",
 			})
 		}
 		rf := res.TotalFound
-		np, err := st.RecordFetch(scanID, "gql_search", fmt.Sprintf("page=%d&size=%d", page, ahapi.PageSize), &rf, items)
-		if err != nil {
-			return failScan("failed", fmt.Sprintf("record page %d: %v", page, err))
-		}
-		newPayloads += np
+		buffered = append(buffered, store.PendingFetch{
+			Method:        "gql_search",
+			Locator:       fmt.Sprintf("page=%d&size=%d", page, ahapi.PageSize),
+			FetchedAt:     store.UTCNow(),
+			ReportedTotal: &rf,
+			Items:         items,
+		})
 		pagesFetched++
 		if pagesFetched == 1 || pagesFetched%50 == 0 {
 			estPages := (totalFound + ahapi.PageSize - 1) / ahapi.PageSize
-			fmt.Printf("[catalog] page %d/%d | unique=%d | new_payloads=%d\n", page+1, estPages, len(seen), newPayloads)
+			fmt.Printf("[catalog] page %d/%d | unique=%d\n", page+1, estPages, len(seen))
 		}
 		if len(res.Products) < ahapi.PageSize {
 			break
@@ -257,22 +276,23 @@ func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay 
 					items = append(items, store.FetchItem{Pos: pos, SKU: sku, Result: "not_found"})
 				} else {
 					seen[sku] = *dp
-					items = append(items, store.FetchItem{Pos: pos, SKU: sku, Result: "found", Snapshot: dp.Snapshot, RawJSON: dp.RawJSON})
+					items = append(items, store.FetchItem{Pos: pos, SKU: sku, Result: "found"})
 				}
 				verifiedMissing++
 			}
-			np, err := st.RecordFetch(scanID, "gql_batch_verify", fmt.Sprintf("batch=%d..%d", i, end-1), nil, items)
-			if err != nil {
-				return failScan("partial", fmt.Sprintf("record batch verify: %v", err))
-			}
-			newPayloads += np
+			buffered = append(buffered, store.PendingFetch{
+				Method:    "gql_batch_verify",
+				Locator:   fmt.Sprintf("batch=%d..%d", i, end-1),
+				FetchedAt: store.UTCNow(),
+				Items:     items,
+			})
 			time.Sleep(graphQLDelay / 2)
 		}
 		fmt.Printf("[catalog] verified %d missing SKUs: %d still live (pagination drift rescued), %d confirmed gone\n",
 			verifiedMissing, verifiedMissing-len(confirmedNotFound), len(confirmedNotFound))
 	}
 
-	// Phase 3: Enrich active/upcoming Bonus dates & structured discountLabels via AH REST v2.
+	// Phase 3: Enrich active/upcoming Bonus dates & structured discountLabels via AH REST v2 in memory.
 	if len(topTaxonomies) > 0 {
 		taxList := make([]int64, 0, len(topTaxonomies))
 		for id := range topTaxonomies {
@@ -286,34 +306,35 @@ func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay 
 			return failScan("partial", fmt.Sprintf("bonus dates failed after %d requests: %v", reqs, err))
 		}
 		fmt.Printf("[catalog] REST v2 enrichment complete: %d reqs, %d Bonus SKUs enriched\n", reqs, len(enrichMap))
-		if len(enrichMap) > 0 {
-			var enrichedItems []store.FetchItem
-			pos := 0
-			for sku, enr := range enrichMap {
-				dp, ok := seen[sku]
-				if !ok {
-					continue
-				}
-				ahapi.ApplyBonusEnrichment(dp.Snapshot, enr)
-				seen[sku] = dp
-				enrichedItems = append(enrichedItems, store.FetchItem{
-					Pos: pos, SKU: sku, Result: "found", Snapshot: dp.Snapshot, RawJSON: dp.RawJSON,
-				})
-				pos++
+		for sku, enr := range enrichMap {
+			dp, ok := seen[sku]
+			if !ok {
+				continue
 			}
-			if len(enrichedItems) > 0 {
-				np, err := st.RecordFetch(scanID, "rest_v2_bonus_enrich", fmt.Sprintf("taxonomies=%d", len(taxList)), nil, enrichedItems)
-				if err != nil {
-					return failScan("partial", fmt.Sprintf("record bonus enrichment: %v", err))
-				}
-				newPayloads += np
-			}
+			ahapi.ApplyBonusEnrichment(dp.Snapshot, enr)
+			seen[sku] = dp
 		}
 	}
 
-	// Acceptance gate: an incomplete sweep never overwrites product_current.
+	// Acceptance gate: an incomplete sweep never writes observations or overwrites product_current.
 	if totalFound > 1000 && float64(len(seen)) < float64(totalFound)*0.95 {
 		return failScan("partial", fmt.Sprintf("incomplete scan: seen=%d totalFound=%d", len(seen), totalFound))
+	}
+
+	// Attach final enriched snapshots to every buffered observation and persist atomically.
+	for fi := range buffered {
+		for ii := range buffered[fi].Items {
+			it := &buffered[fi].Items[ii]
+			if it.Result == "found" {
+				dp := seen[it.SKU]
+				it.Snapshot = dp.Snapshot
+				it.RawJSON = dp.RawJSON
+			}
+		}
+	}
+	newSpecs, newPayloads, err := st.RecordScanFetches(scanID, buffered)
+	if err != nil {
+		return failScan("failed", fmt.Sprintf("record scan fetches: %v", err))
 	}
 
 	revs, err := st.LatestRevsForScan(scanID)
@@ -327,8 +348,8 @@ func runSyncCatalog(ctx context.Context, dbPath string, graphQLDelay, restDelay 
 	if err := st.FinishScan(scanID, "accepted", len(seen), newPayloads, verifiedMissing, "", snaps, revs, confirmedNotFound); err != nil {
 		return fmt.Errorf("finish accepted scan: %w", err)
 	}
-	fmt.Printf("[catalog] ACCEPTED scan=%d unique=%d totalFound=%d new_payloads=%d verified_missing=%d confirmed_gone=%d\n",
-		scanID, len(seen), totalFound, newPayloads, verifiedMissing, len(confirmedNotFound))
+	fmt.Printf("[catalog] ACCEPTED scan=%d unique=%d totalFound=%d new_specs=%d new_payloads=%d verified_missing=%d confirmed_gone=%d\n",
+		scanID, len(seen), totalFound, newSpecs, newPayloads, verifiedMissing, len(confirmedNotFound))
 	return nil
 }
 
@@ -537,6 +558,7 @@ func runStatus(dbPath string) error {
 		"db_size_mb":            fmt.Sprintf("%.2f", float64(fi.Size())/(1024*1024)),
 		"scans_total":           count(`SELECT COUNT(*) FROM scan`),
 		"scans_accepted":        count(`SELECT COUNT(*) FROM finish WHERE outcome = 'accepted'`),
+		"spec_revisions":        count(`SELECT COUNT(*) FROM spec`),
 		"payload_revisions":     count(`SELECT COUNT(*) FROM payload`),
 		"observations":          count(`SELECT COUNT(*) FROM observation`),
 		"products_active":       count(`SELECT COUNT(*) FROM product_current WHERE active = 1`),
@@ -556,6 +578,37 @@ func runStatus(dbPath string) error {
 		return queryErr
 	}
 	jb, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(jb))
+	return nil
+}
+
+func runCompact(dbPath string) error {
+	if _, err := os.Stat(dbPath); err != nil {
+		return err
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	stats, err := st.Compact()
+	if err != nil {
+		return err
+	}
+	jb, _ := json.MarshalIndent(stats, "", "  ")
+	fmt.Println(string(jb))
+	return nil
+}
+
+func runBackup(dbPath, outPath string) error {
+	if _, err := os.Stat(dbPath); err != nil {
+		return err
+	}
+	stats, err := store.Backup(dbPath, outPath)
+	if err != nil {
+		return err
+	}
+	jb, _ := json.MarshalIndent(stats, "", "  ")
 	fmt.Println(string(jb))
 	return nil
 }
