@@ -1,14 +1,9 @@
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-__pycache__/
-*.pyc
-.venv/
 .devenv/
 ah/bin/
 .DS_Store
-node_modules/
-dist/
 sites/ah/local/
 sites/ah/data/ah-public.json
 *josh-basket*.json
