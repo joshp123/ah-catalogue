@@ -45,13 +45,13 @@ type ccCDXRecord struct {
 var (
 	reProductURLSKU = regexp.MustCompile(`/product/wi(\d+)`)
 	reLDJSON        = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	reItempropPr   = regexp.MustCompile(`(?i)itemprop=["']price["'][^>]*content=["']([0-9]+[.,][0-9]{1,2})["']`)
-	reHTMLTitle    = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-	reUnitSizeSpan = regexp.MustCompile(`(?i)(?:product-card-hero-price_unitSize|product-unit-size|salesUnitSize)[^">]*["'][^>]*>([^<]{1,40})<`)
-	reUnitSizeJSON = regexp.MustCompile(`"(?:salesUnitSize|unitSize)"\s*:\s*"([^"]{1,40})"`)
-	reParenSize    = regexp.MustCompile(`\(([0-9]+(?:[.,][0-9]+)?\s*(?:k?g|m?l|cl|stuks?|rollen|st\.?|x\s*[0-9]+[^)]{0,15}))\)`)
-	reTitleSize    = regexp.MustCompile(`(?i)\b([0-9]+(?:[.,][0-9]+)?\s*(?:k?g|m?l|cl|stuks?|rollen|liter|gram))\b`)
-	reBonusBadge   = regexp.MustCompile(`(?i)product-shield|bonus-shield|"isBonus"\s*:\s*true|price-was|was-price`)
+	reItempropPr    = regexp.MustCompile(`(?i)itemprop=["']price["'][^>]*content=["']([0-9]+[.,][0-9]{1,2})["']`)
+	reHTMLTitle     = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	reUnitSizeSpan  = regexp.MustCompile(`(?i)(?:product-card-hero-price_unitSize|product-unit-size|salesUnitSize)[^">]*["'][^>]*>([^<]{1,40})<`)
+	reUnitSizeJSON  = regexp.MustCompile(`"(?:salesUnitSize|unitSize)"\s*:\s*"([^"]{1,40})"`)
+	reParenSize     = regexp.MustCompile(`\(([0-9]+(?:[.,][0-9]+)?\s*(?:k?g|m?l|cl|stuks?|rollen|st\.?|x\s*[0-9]+[^)]{0,15}))\)`)
+	reTitleSize     = regexp.MustCompile(`(?i)\b([0-9]+(?:[.,][0-9]+)?\s*(?:k?g|m?l|cl|stuks?|rollen|liter|gram))\b`)
+	reBonusBadge    = regexp.MustCompile(`(?i)product-shield|bonus-shield|"isBonus"\s*:\s*true|price-was|was-price`)
 )
 
 type parsedArchivePage struct {

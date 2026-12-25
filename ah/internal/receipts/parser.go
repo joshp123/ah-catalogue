@@ -82,9 +82,9 @@ var (
 	// Pure euro amount line: "10.77" or "-13.30" or "€ 126.57"
 	reAmountOnly = regexp.MustCompile(`^(?:€\s*)?(-?\d+[.,]\d{2})$`)
 	// Inline subtotal / bonus: "Boodschappen 23    92.35", "Bonusvoordeel    -13.30", "Subtotaal boodschappen   84.18"
-	reInlineBonus    = regexp.MustCompile(`(?i)^Bonusvoordeel(?:\s+|\t+)-?(\d+[.,]\d{2})$`)
+	reInlineBonus     = regexp.MustCompile(`(?i)^Bonusvoordeel(?:\s+|\t+)-?(\d+[.,]\d{2})$`)
 	reInlineSubtotaal = regexp.MustCompile(`(?i)^(?:Boodschappen\s+\d+|Subtotaal\s+boodschappen)(?:\s+|\t+)(\d+[.,]\d{2})$`)
-	reInlineTotaal   = regexp.MustCompile(`(?i)^Totaal\*?(?:\s+|\t+)(?:€\s*)?(\d+[.,]\d{2})$`)
+	reInlineTotaal    = regexp.MustCompile(`(?i)^Totaal\*?(?:\s+|\t+)(?:€\s*)?(\d+[.,]\d{2})$`)
 	reInlineBonusItem = regexp.MustCompile(`^(.+?)(?:\t|\s{2,})-?(\d+[.,]\d{2})$`)
 )
 

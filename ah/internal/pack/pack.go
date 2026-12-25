@@ -238,7 +238,7 @@ func EvaluateDiscount(nowCents, wasCents int32, d *ahv1.Discount) {
 		y, _ := strconv.Atoi(m[2])
 		if x > 0 && y > 0 {
 			d.MinQualifyingQty = int32(x + y)
-			d.EffectiveUnitPriceCents = int32(math.Round(float64(reg)*float64(x)/float64(x+y)))
+			d.EffectiveUnitPriceCents = int32(math.Round(float64(reg) * float64(x) / float64(x+y)))
 			d.HasResolvedEffectivePrice = true
 			return
 		}

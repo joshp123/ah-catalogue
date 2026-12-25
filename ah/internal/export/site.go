@@ -74,50 +74,50 @@ type Options struct {
 }
 
 type BonusNow struct {
-	Label       string  `json:"label"`
-	EffCents    int     `json:"eff_cents"`
-	MinQty      int     `json:"min_qty"`
-	Start       string  `json:"start,omitempty"`
-	End         string  `json:"end,omitempty"`
-	EffUnitEur  float64 `json:"eff_unit_eur,omitempty"`
+	Label      string  `json:"label"`
+	EffCents   int     `json:"eff_cents"`
+	MinQty     int     `json:"min_qty"`
+	Start      string  `json:"start,omitempty"`
+	End        string  `json:"end,omitempty"`
+	EffUnitEur float64 `json:"eff_unit_eur,omitempty"`
 }
 
 type SizeEvent struct {
-	Date       string  `json:"date"`
-	Day        int     `json:"day"`
-	OldSize    string  `json:"old_size"`
-	NewSize    string  `json:"new_size"`
-	OldQty     float64 `json:"old_qty"`
-	NewQty     float64 `json:"new_qty"`
-	UnitBasis  string  `json:"ub"`
-	DeltaPct   float64 `json:"unit_delta_pct"`
-	BeforeCents int    `json:"before_cents,omitempty"`
-	AfterCents  int    `json:"after_cents,omitempty"`
+	Date        string  `json:"date"`
+	Day         int     `json:"day"`
+	OldSize     string  `json:"old_size"`
+	NewSize     string  `json:"new_size"`
+	OldQty      float64 `json:"old_qty"`
+	NewQty      float64 `json:"new_qty"`
+	UnitBasis   string  `json:"ub"`
+	DeltaPct    float64 `json:"unit_delta_pct"`
+	BeforeCents int     `json:"before_cents,omitempty"`
+	AfterCents  int     `json:"after_cents,omitempty"`
 }
 
 type CatalogItem struct {
-	SKU             int64        `json:"s"`
-	Title           string       `json:"t"`
-	Brand           string       `json:"b,omitempty"`
-	Category        string       `json:"c"`
-	Aisle           string       `json:"ai"`
-	Shelf           string       `json:"sh"`
-	Pack            string       `json:"pk"`
-	GrossQty        float64      `json:"gq,omitempty"`
-	UnitBasis       string       `json:"ub,omitempty"`
-	RegularCents    int          `json:"now"`
-	GrossUnitEur    float64      `json:"gu,omitempty"`
-	DrainedUnitEur  float64      `json:"du,omitempty"`
-	ImageID         string       `json:"i,omitempty"`
-	InStoreOnly     bool         `json:"iso,omitempty"`
-	Bonus           *BonusNow    `json:"bn,omitempty"`
-	ShelfRank       int          `json:"sr,omitempty"`
-	ShelfCount      int          `json:"sc,omitempty"`
-	ShelfFloorEur   float64      `json:"sf,omitempty"`
-	ShelfFloorRatio float64      `json:"sfr,omitempty"`
-	IsNew           bool         `json:"nw,omitempty"`
-	FirstSeen       string       `json:"fs,omitempty"`
-	SizeChanges     []SizeEvent  `json:"z,omitempty"`
+	SKU             int64       `json:"s"`
+	Title           string      `json:"t"`
+	Brand           string      `json:"b,omitempty"`
+	Category        string      `json:"c"`
+	Aisle           string      `json:"ai"`
+	Shelf           string      `json:"sh"`
+	Pack            string      `json:"pk"`
+	GrossQty        float64     `json:"gq,omitempty"`
+	UnitBasis       string      `json:"ub,omitempty"`
+	RegularCents    int         `json:"now"`
+	GrossUnitEur    float64     `json:"gu,omitempty"`
+	DrainedUnitEur  float64     `json:"du,omitempty"`
+	ImageID         string      `json:"i,omitempty"`
+	InStoreOnly     bool        `json:"iso,omitempty"`
+	Bonus           *BonusNow   `json:"bn,omitempty"`
+	ShelfRank       int         `json:"sr,omitempty"`
+	ShelfCount      int         `json:"sc,omitempty"`
+	ShelfFloorEur   float64     `json:"sf,omitempty"`
+	ShelfFloorRatio float64     `json:"sfr,omitempty"`
+	IsNew           bool        `json:"nw,omitempty"`
+	FirstSeen       string      `json:"fs,omitempty"`
+	SizeChanges     []SizeEvent `json:"z,omitempty"`
 	// Compact price series only populated on basket/featured items in public JSON, or in personal JSON.
 	// r: [startDay, endDay, rawCents, adjCents]
 	Intervals [][4]int `json:"r,omitempty"`
@@ -205,34 +205,34 @@ type WindowSummary struct {
 }
 
 type PersonalEntry struct {
-	SKU          int64         `json:"s"`
-	Title        string        `json:"t"`
-	Need         string        `json:"need,omitempty"`
-	Active       bool          `json:"active"`
-	Former       bool          `json:"former"`
-	Units1Y      float64       `json:"u1"`
-	Shops1Y      int           `json:"sh1"`
-	Units2Y      float64       `json:"u2"`
-	Shops2Y      int           `json:"sh2"`
-	TotalUnits   float64       `json:"ut"`
-	TotalShops   int           `json:"sht"`
-	AnnualSpend  float64       `json:"spend_yr"`
-	LastBought   string        `json:"last"`
-	LastPaidC    int           `json:"last_paid_c"`
-	Then1YCents  int           `json:"then_1y_c,omitempty"`
-	Impact1YEur  *float64      `json:"imp_1y,omitempty"`
-	Pct1Y        *float64      `json:"pct_1y,omitempty"`
-	Then22Cents  int           `json:"then_22_c,omitempty"`
-	Impact22Eur  *float64      `json:"imp_22,omitempty"`
-	Pct22        *float64      `json:"pct_22,omitempty"`
-	Then20Cents  int           `json:"then_20_c,omitempty"`
-	Impact20Eur  *float64      `json:"imp_20,omitempty"`
-	Pct20        *float64      `json:"pct_20,omitempty"`
-	Purchases    []PurchaseDot `json:"p,omitempty"`
-	Intervals    [][4]int      `json:"r,omitempty"`
-	Archive      [][3]int      `json:"a,omitempty"`
-	Offers       [][3]int      `json:"o,omitempty"`
-	SizeChanges  []SizeEvent   `json:"z,omitempty"`
+	SKU         int64         `json:"s"`
+	Title       string        `json:"t"`
+	Need        string        `json:"need,omitempty"`
+	Active      bool          `json:"active"`
+	Former      bool          `json:"former"`
+	Units1Y     float64       `json:"u1"`
+	Shops1Y     int           `json:"sh1"`
+	Units2Y     float64       `json:"u2"`
+	Shops2Y     int           `json:"sh2"`
+	TotalUnits  float64       `json:"ut"`
+	TotalShops  int           `json:"sht"`
+	AnnualSpend float64       `json:"spend_yr"`
+	LastBought  string        `json:"last"`
+	LastPaidC   int           `json:"last_paid_c"`
+	Then1YCents int           `json:"then_1y_c,omitempty"`
+	Impact1YEur *float64      `json:"imp_1y,omitempty"`
+	Pct1Y       *float64      `json:"pct_1y,omitempty"`
+	Then22Cents int           `json:"then_22_c,omitempty"`
+	Impact22Eur *float64      `json:"imp_22,omitempty"`
+	Pct22       *float64      `json:"pct_22,omitempty"`
+	Then20Cents int           `json:"then_20_c,omitempty"`
+	Impact20Eur *float64      `json:"imp_20,omitempty"`
+	Pct20       *float64      `json:"pct_20,omitempty"`
+	Purchases   []PurchaseDot `json:"p,omitempty"`
+	Intervals   [][4]int      `json:"r,omitempty"`
+	Archive     [][3]int      `json:"a,omitempty"`
+	Offers      [][3]int      `json:"o,omitempty"`
+	SizeChanges []SizeEvent   `json:"z,omitempty"`
 }
 
 type PersonalBundle struct {
@@ -1038,8 +1038,8 @@ type purchaseAcc struct {
 	lastDay     int
 	lastPaidC   int
 	purchases   []PurchaseDot
-	byYear      map[int][]int     // year -> unit paid cents
-	unitsByYear map[int]float64   // year -> total units bought
+	byYear      map[int][]int   // year -> unit paid cents
+	unitsByYear map[int]float64 // year -> total units bought
 }
 
 func buildPersonalBundle(

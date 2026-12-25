@@ -12,11 +12,11 @@ func TestComputeGrossUnitEurConsistency(t *testing.T) {
 		wantUB  string
 		wantEur float64
 	}{
-		{139, "400 g", "kg", 3.475},      // AH Terra Cannellini gross (never drained €5.52!)
-		{175, "40 stuks", "pc", 0.0438},  // Dishwasher tabs 4.4c/pc (never rounded to 0.04!)
-		{136, "1 l", "L", 1.36},          // De Zaanse Hoeve Volle yoghurt
-		{885, "770 g", "kg", 11.4935},    // Chicken thighs
-		{219, "0,75 l", "L", 2.92},       // Holland Jersey melk
+		{139, "400 g", "kg", 3.475},     // AH Terra Cannellini gross (never drained €5.52!)
+		{175, "40 stuks", "pc", 0.0438}, // Dishwasher tabs 4.4c/pc (never rounded to 0.04!)
+		{136, "1 l", "L", 1.36},         // De Zaanse Hoeve Volle yoghurt
+		{885, "770 g", "kg", 11.4935},   // Chicken thighs
+		{219, "0,75 l", "L", 2.92},      // Holland Jersey melk
 	}
 	for _, tc := range cases {
 		qty, ub, u := ComputeGrossUnitEur(tc.cents, tc.pack)
