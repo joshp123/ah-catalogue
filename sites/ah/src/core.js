@@ -21,17 +21,9 @@ export function isoFromDay(day) {
   return `${y}-${m}-${d}`;
 }
 
-export function fmtMonthYear(dayOrIso) {
-  let y, m;
-  if (typeof dayOrIso === "number") {
-    const dt = new Date(EPOCH_MS + dayOrIso * DAY_MS);
-    y = dt.getUTCFullYear();
-    m = dt.getUTCMonth();
-  } else {
-    y = Number(dayOrIso.slice(0, 4));
-    m = Number(dayOrIso.slice(5, 7)) - 1;
-  }
-  return `${MONTHS[m]} '${String(y).slice(2)}`;
+export function fmtMonthYear(day) {
+  const dt = new Date(EPOCH_MS + day * DAY_MS);
+  return `${MONTHS[dt.getUTCMonth()]} '${String(dt.getUTCFullYear()).slice(2)}`;
 }
 
 export function fmtDateShort(dayOrIso) {
@@ -44,7 +36,6 @@ export function fmtDateShort(dayOrIso) {
 
 export function imgUrl(imageId) {
   if (!imageId) return "";
-  if (imageId.startsWith("http")) return imageId;
   const m = imageId.match(/^(AHI_[A-Za-z0-9-]+)(?:_r(\d+))?/);
   if (m) {
     return `https://static.ah.nl/dam/product/${m[1]}?revLabel=${m[2] || "1"}&rendition=200x200_JPG_Q85&fileType=binary`;
@@ -84,7 +75,7 @@ export function displayUnitInfo(item, valPerBaseUnit) {
       return { label: "/roll", scale: 1 };
     }
     if (valPerBaseUnit != null && valPerBaseUnit > 0 && valPerBaseUnit < 0.10) {
-      return { label: " / 100", scale: 100 };
+      return { label: "/100", scale: 100 };
     }
     return { label: "/pc", scale: 1 };
   }
@@ -114,7 +105,7 @@ export function fmtCount(n) {
 export function qtyAtDay(item, sizeChanges, day) {
   if (!item || !item.gq || item.gq <= 0) return 0;
   let qty = item.gq;
-  const z = (sizeChanges && sizeChanges.length) ? sizeChanges : (item.z || []);
+  const z = sizeChanges;
   for (let i = z.length - 1; i >= 0; i--) {
     const ev = z[i];
     if (day < ev.day && ev.old_qty > 0 && ev.new_qty > 0) {
@@ -124,7 +115,7 @@ export function qtyAtDay(item, sizeChanges, day) {
   return qty;
 }
 
-// Strict shelf interval lookup (breaks cleanly on gaps > 60 days!)
+// Price in cents on a day; 0 inside a gap of more than 60 days
 export function rawIntervalAt(ivs, day) {
   if (!ivs || !ivs.length) return 0;
   let idx = -1;
@@ -140,8 +131,9 @@ export function rawIntervalAt(ivs, day) {
   return 0;
 }
 
-export function intervalAt(ivs, day) {
-  return rawIntervalAt(ivs, day);
+// A personal entry carries its own series ("r", "a", "o" or "z"); an example-basket entry has none.
+export function seriesFor(entry, item, key) {
+  return entry?.[key]?.length ? entry[key] : (item?.[key] || []);
 }
 
 function medianNum(vals) {
@@ -155,7 +147,6 @@ export function periodDescriptor(periodKey, todayDay) {
     const startDay = todayDay - 365;
     const lbl = fmtMonthYear(startDay);
     return {
-      key: "12m",
       kind: "rolling",
       startDay,
       endDay: todayDay,
@@ -166,14 +157,13 @@ export function periodDescriptor(periodKey, todayDay) {
     };
   }
   if (periodKey === "4y") {
-    const startDay = dayFromISO("2022-11-27");
+    const startDay = todayDay - 1461;
     return {
-      key: "4y",
       kind: "cumulative",
       startDay,
       endDay: todayDay,
-      title: "4 years (Nov '22 – Nov '26)",
-      changeHeader: "Since Nov '22",
+      title: `4 years (${fmtMonthYear(startDay)} – ${fmtMonthYear(todayDay)})`,
+      changeHeader: `Since ${fmtMonthYear(startDay)}`,
       qtySuffix: "× a year",
       isYear: false,
     };
@@ -184,7 +174,6 @@ export function periodDescriptor(periodKey, todayDay) {
   const endDay = Math.min(dec31, todayDay);
   const isPartial = endDay < dec31;
   return {
-    key: String(yr),
     kind: yr <= 2022 ? "receipt_year" : "shelf_year",
     year: yr,
     startDay,
@@ -199,9 +188,9 @@ export function periodDescriptor(periodKey, todayDay) {
 
 // Resolve start and end regular prices (both sticker cents and per-unit €/kg) for one item in `period`
 export function resolvePeriodPrices(item, entry, pd, todayDay) {
-  const ivs = (entry && entry.r && entry.r.length) ? entry.r : (item?.r || []);
-  const zList = (entry && entry.z && entry.z.length) ? entry.z : (item?.z || []);
-  const purchases = (entry && entry.p) ? entry.p : [];
+  const ivs = seriesFor(entry, item, "r");
+  const zList = seriesFor(entry, item, "z");
+  const purchases = entry?.p || [];
 
   let startRawC = 0;
   let endRawC = 0;
@@ -260,8 +249,6 @@ export function resolvePeriodPrices(item, entry, pd, todayDay) {
     endRawC,
     startUnit,
     endUnit,
-    startQty,
-    endQty,
     unitPct,
     packPct,
     shrankEvents,
@@ -269,7 +256,7 @@ export function resolvePeriodPrices(item, entry, pd, todayDay) {
   };
 }
 
-// Compute complete, self-consistent period bundle: rows + exact hero totals + fixed-set monthly curve!
+// Everything shown for one period: rows, hero totals and the monthly curve
 export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, isPersonal) {
   const pd = periodDescriptor(periodKey, todayDay);
   const qtyStart = pd.kind === "cumulative" ? todayDay - 365 : pd.startDay;
@@ -278,7 +265,6 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
   const rows = [];
   let sumStartEur = 0;
   let sumEndEur = 0;
-  let matchedCount = 0;
   const matchedForCurve = [];
 
   for (const e of entries) {
@@ -293,7 +279,7 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
     let lastPriceC = 0;
 
     if (isPersonal) {
-      const zList = (e.z && e.z.length) ? e.z : (it.z || []);
+      const zList = seriesFor(e, it, "z");
       for (const p of e.p || []) {
         if (p.d >= qtyStart && p.d <= qtyEnd) {
           packs += p.q;
@@ -306,7 +292,6 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
       }
       if (packs <= 0) continue;
     } else {
-      if (!e.active || e.u1 <= 0) continue;
       packs = e.u1;
       physQty = it.gq > 0 ? packs * it.gq : packs;
     }
@@ -330,7 +315,6 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
       diffEur = Math.round((endCost - startCost) * 100) / 100;
       sumStartEur += startCost;
       sumEndEur += endCost;
-      matchedCount++;
       matchedForCurve.push({
         it,
         e,
@@ -338,8 +322,8 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
         physQty,
         usePhys,
         startCost,
-        ivs: (e.r && e.r.length) ? e.r : (it.r || []),
-        zList: (e.z && e.z.length) ? e.z : (it.z || []),
+        ivs: seriesFor(e, it, "r"),
+        zList: seriesFor(e, it, "z"),
       });
     }
 
@@ -364,7 +348,7 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
   const diffEur = sumEndEur - sumStartEur;
   const diffPct = sumStartEur > 0 ? ((sumEndEur - sumStartEur) / sumStartEur) * 100 : 0;
 
-  // Build fixed-set monthly percentage curve (0% baseline at period start) — NEVER changes item set mid-curve!
+  // Build fixed-set monthly percentage curve (0% baseline at period start); the items are the same throughout
   const basketPts = [];
   if (pd.kind !== "receipt_year" && matchedForCurve.length > 0 && sumStartEur > 0) {
     const sampleDays = [];
@@ -393,7 +377,7 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
         basketPts.push({ day: d, pct: diffPct, eur: sumEndEur });
         continue;
       }
-      // Require high coverage on fixed set; carry forward prior month if brief 1-week hole
+      // Leave a month out when prices are known for less than 85% of the basket.
       let curSum = 0;
       let baseSum = 0;
       for (const m of matchedForCurve) {
@@ -426,7 +410,7 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
       if (cpiBase == null) cpiBase = c.i;
       const d = dayFromISO(`${c.m}-15`);
       if (d != null && cpiBase > 0) {
-        cpiPts.push({ day: Math.max(pd.startDay, Math.min(pd.endDay, d)), pct: ((c.i - cpiBase) / cpiBase) * 100, month: c.m });
+        cpiPts.push({ day: Math.max(pd.startDay, Math.min(pd.endDay, d)), pct: ((c.i - cpiBase) / cpiBase) * 100 });
       }
     }
   }
@@ -438,22 +422,22 @@ export function computePeriodData(periodKey, entries, bySKU, cpiList, todayDay, 
     sumEndEur,
     diffEur,
     diffPct,
-    matchedCount,
     basketPts,
     cpiPts,
   };
 }
 
-// Compute the clickable Each-Year bars using the EXACT SAME period engine so bar % == selected hero %!
+// Compute the clickable Each-Year bars with the same period engine, so a bar equals the hero figure for that year
 export function computeYearBars(entries, bySKU, cpiList, todayDay, isPersonal) {
-  const years = isPersonal ? [2021, 2022, 2023, 2024, 2025, 2026] : [2023, 2024, 2025, 2026];
+  const years = [];
+  for (let yr = isPersonal ? 2021 : 2023; yr <= Number(isoFromDay(todayDay).slice(0, 4)); yr++) years.push(yr);
   return years.map((yr) => {
     const res = computePeriodData(String(yr), entries, bySKU, cpiList, todayDay, isPersonal);
     return {
       year: yr,
       key: String(yr),
+      title: res.pd.title,
       pct: Math.round(res.diffPct * 10) / 10,
-      diffEur: res.diffEur,
       startEur: res.sumStartEur,
       endEur: res.sumEndEur,
       count: res.rows.length,
@@ -463,21 +447,5 @@ export function computeYearBars(entries, bySKU, cpiList, todayDay, isPersonal) {
 }
 
 export function buildPublicBasketEntries(seeds, bySKU) {
-  const out = [];
-  for (const seed of seeds || []) {
-    const it = bySKU.get(seed.s);
-    if (!it) continue;
-    out.push({
-      s: it.s,
-      t: it.t,
-      active: true,
-      u1: seed.u,
-      p: [],
-      r: it.r || [],
-      a: it.a || [],
-      o: it.o || [],
-      z: it.z || [],
-    });
-  }
-  return out;
+  return seeds.filter((seed) => bySKU.has(seed.s)).map((seed) => ({ s: seed.s, u1: seed.u }));
 }

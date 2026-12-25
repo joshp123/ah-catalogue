@@ -1,4 +1,3 @@
-// AH prices — Grounded period-driven Albert Heijn price history & unit value workbench
 import {
   buildPublicBasketEntries,
   computePeriodData,
@@ -15,6 +14,7 @@ import {
   imgUrl,
   periodDescriptor,
   resolvePeriodPrices,
+  seriesFor,
 } from "./core.js";
 import { renderDetailChart, renderHeroCurve, renderSparklineSVG } from "./chart.js";
 import { parseAHFiles } from "./eml-parser.js";
@@ -26,8 +26,8 @@ const state = {
   bySKU: new Map(),
   personal: null,
   mode: "public",      // "personal" | "public"
-  customSeeds: null,   // editable public basket seeds (ONLY public writes ?b=!)
-  period: "12m",       // "12m" | "4y" | "2021".."2026"
+  customSeeds: null,   // editable public basket seeds (kept in ?b=; a personal basket never is)
+  period: "12m",       // "12m" | "4y" | a year from "2021"
   scope: "basket",     // "basket" | "all" | "new"
   filter: "all",       // "all" | "bonus" | "shrank"
   unit: "unit",        // "unit" (Per kg/L) | "pack" (Per pack)
@@ -65,7 +65,7 @@ function parseUrlBasket() {
 }
 
 function syncPublicUrlBasket() {
-  // Never write personal basket SKUs into the browser URL!
+  // What someone buys must never end up in the URL.
   if (state.mode !== "public" || !state.customSeeds) return;
   const params = new URLSearchParams(location.search);
   params.set("b", state.customSeeds.map((x) => `${x.s}:${x.u}`).join(","));
@@ -156,7 +156,7 @@ function renderHeroAndYears() {
     const hPx = Math.max(3, Math.round((Math.abs(b.pct) / maxAbs) * maxBarPx));
     const sel = state.period === b.key ? " is-selected" : "";
     const yrLbl = b.isPartial ? `${b.year}*` : String(b.year);
-    const tip = `${b.year}${b.isPartial ? " (to 27 Nov)" : ""}: ${fmtPct(b.pct)} (${fmtEur(b.startEur, 0)} → ${fmtEur(b.endEur, 0)}, ${b.count} products)`;
+    const tip = `${b.title}: ${fmtPct(b.pct)} (${fmtEur(b.startEur, 0)} → ${fmtEur(b.endEur, 0)}, ${b.count} products)`;
     return `
       <button type="button" class="yoy-col${sel}" data-year="${b.key}" title="${esc(tip)}" aria-pressed="${state.period === b.key}">
         <span class="yoy-pct ${cls}">${fmtPct(b.pct)}</span>
@@ -235,7 +235,6 @@ function getScopeRows() {
 function getFilteredRows() {
   const allRows = getScopeRows();
 
-  // Hide "Smaller pack" chip whenever 0 genuine shrinkflation items exist in the active scope & period!
   const shrinkCount = allRows.filter((r) => r.trueShrinkflation.length > 0).length;
   $("chip-shrank").hidden = shrinkCount === 0;
   if (state.filter === "shrank" && shrinkCount === 0) {
@@ -254,6 +253,15 @@ function getFilteredRows() {
   const dir = state.sortDir === "asc" ? 1 : -1;
 
   rows = [...rows];
+  // Rows without a value go last in either direction.
+  const compare = (a, b) => (a == null || b == null ? (a == null) - (b == null) : (a - b) * dir);
+  const isCurrent = periodDescriptor(state.period, state.todayDay).endDay >= state.todayDay - 3;
+  const priceOf = (r) => {
+    if (state.unit === "unit" && r.endUnit > 0) return r.endUnit;
+    const cents = r.endRawC || (isCurrent ? r.it.now : 0);
+    return cents ? cents / 100 : null;
+  };
+  const sizeOf = (diff) => (diff == null ? null : Math.abs(diff));
   rows.sort((a, b) => {
     if (state.sortBy === "new") {
       const fa = a.it.fs || "", fb = b.it.fs || "";
@@ -271,23 +279,11 @@ function getFilteredRows() {
       if (sa !== sb) return (sa - sb) * (state.sortDir === "asc" ? 1 : -1);
       return (b.it.sc || 0) - (a.it.sc || 0);
     }
-    if (state.sortBy === "price") {
-      const pa = state.unit === "unit" && a.endUnit > 0 ? a.endUnit : (a.endRawC || a.it.now) / 100;
-      const pb = state.unit === "unit" && b.endUnit > 0 ? b.endUnit : (b.endRawC || b.it.now) / 100;
-      return (pa - pb) * dir;
-    }
+    if (state.sortBy === "price") return compare(priceOf(a), priceOf(b));
     if (state.sortBy === "pct") {
-      const pa = (state.unit === "unit" ? a.unitPct : a.packPct);
-      const pb = (state.unit === "unit" ? b.unitPct : b.packPct);
-      const va = pa == null ? -99999 * dir : pa;
-      const vb = pb == null ? -99999 * dir : pb;
-      return (va - vb) * dir;
+      return state.unit === "unit" ? compare(a.unitPct, b.unitPct) : compare(a.packPct, b.packPct);
     }
-    if (state.sortBy === "absdiff") {
-      const da = a.diffEur == null ? -1 : Math.abs(a.diffEur);
-      const db = b.diffEur == null ? -1 : Math.abs(b.diffEur);
-      return (da - db) * dir;
-    }
+    if (state.sortBy === "absdiff") return compare(sizeOf(a.diffEur), sizeOf(b.diffEur));
     return 0;
   });
 
@@ -298,8 +294,9 @@ function formatPriceCell(r, pd) {
   const it = r.it;
   const isCurrent = pd.endDay >= state.todayDay - 3;
   const bn = isCurrent ? it.bn : null;
-  const showCents = r.endRawC || it.now;
-  const showUnit = r.endUnit || it.gu;
+  const showCents = r.endRawC || (isCurrent ? it.now : 0);
+  const showUnit = r.endUnit || (isCurrent ? it.gu : 0);
+  if (!showCents) return { line1: "—", line2: "", isBonus: false };
   const hasUnit = showUnit > 0 && Boolean(it.ub);
 
   if (bn) {
@@ -322,7 +319,7 @@ function formatPriceCell(r, pd) {
   if (state.unit === "unit" && hasUnit) {
     return {
       line1: fmtUnitForItem(it, showUnit),
-      line2: fmtCents(showCents), // Never repeat pack size (already under Product name!)
+      line2: fmtCents(showCents),
       isBonus: false,
     };
   }
@@ -349,6 +346,16 @@ function renderTable() {
   const isBasket = state.scope === "basket";
   const arrow = state.sortDir === "asc" ? "↑" : "↓";
 
+  // Outside the basket nothing was bought, so there is no spend or difference to sort by.
+  $("th-qty-btn").dataset.sort = isBasket ? "spend" : "qty";
+  $("th-prod-btn").dataset.sort = state.scope === "new" ? "new" : $("th-qty-btn").dataset.sort;
+  $("th-imp-btn").disabled = !isBasket;
+  const mobileSort = $("mobile-sort-select");
+  for (const opt of mobileSort.options) {
+    opt.hidden = opt.dataset.scope === (isBasket ? "catalogue" : "basket");
+  }
+  mobileSort.value = `${state.sortBy}:${state.sortDir}`;
+
   $("th-prod-btn").textContent = state.sortBy === "new" ? "Product ↓" : "Product";
   $("th-prod-btn").classList.toggle("is-active", state.sortBy === "new");
 
@@ -374,18 +381,13 @@ function renderTable() {
 
   const rows = getFilteredRows();
 
-  // Keep selected product synced to visible list when filter hides previous selection
-  if (rows.length) {
-    const stillVisible = rows.some((r) => r.it.s === state.selectedSKU);
-    if (!stillVisible) state.selectedSKU = rows[0].it.s;
-  } else {
-    state.selectedSKU = null;
-  }
+  if (!rows.length) state.selectedSKU = null;
+  else if (!state.selectedSKU) state.selectedSKU = rows[0].it.s;
 
   const visible = rows.slice(0, state.pageSize);
   const tbody = $("prod-tbody");
   const mList = $("mobile-list");
-  const inBasketSet = new Set(getCurrentPeriodData().rows.map((r) => r.it.s));
+  const inBasketSet = new Set(getAllEntries().map((e) => e.s));
 
   if (!visible.length) {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:28px;text-align:center;color:var(--ink-muted)">No products match these filters.</td></tr>`;
@@ -471,7 +473,6 @@ function renderTable() {
     `;
   }).join("");
 
-  // Mobile rows: crisp, grounded, zero unlabelled ambiguity
   mList.innerHTML = visible.map((r) => {
     const it = r.it;
     const sel = it.s === state.selectedSKU ? " is-selected" : "";
@@ -523,7 +524,6 @@ function renderTable() {
     `;
   }).join("");
 
-  // Hide footer completely when all rows already fit on screen!
   const hasMore = visible.length < rows.length;
   $("table-more").hidden = !hasMore;
   if (hasMore) {
@@ -567,7 +567,6 @@ function renderInspector(openSheet = false) {
     <a class="insp-link" href="https://www.ah.nl/producten/product/wi${it.s}" target="_blank" rel="noopener noreferrer">Open on AH ↗</a>
   `;
 
-  // Concise buying summary right in the header (replaces the 3 duplicate stat tiles!)
   if (periodRow && periodRow.packs > 0) {
     const orderPart = periodRow.shops > 0 ? ` in ${fmtOrders(periodRow.shops)}` : "";
     const lastPart = periodRow.lastDay > 0 ? `, last ${fmtCents(periodRow.lastPriceC)} (${fmtDateShort(periodRow.lastDay)})` : "";
@@ -589,11 +588,12 @@ function renderInspector(openSheet = false) {
     `;
   }
 
-  const zList = (entry && entry.z && entry.z.length) ? entry.z : (it.z || []);
+  const zList = seriesFor(entry, it, "z");
   const smaller = zList.filter((ev) => ev.new_qty < ev.old_qty);
   if (smaller.length) {
     const ev = smaller[smaller.length - 1];
-    const pNote = ev.before_cents && ev.after_cents ? `, ${fmtCents(ev.before_cents)} → ${fmtCents(ev.after_cents)}` : "";
+    const known = ev.before_cents && ev.after_cents;
+    const pNote = known ? `, ${fmtCents(ev.before_cents)} → ${fmtCents(ev.after_cents)}` : "";
     if (ev.unit_delta_pct > 1.0) {
       callouts += `
         <div class="callout-box callout-shrink">
@@ -603,7 +603,7 @@ function renderInspector(openSheet = false) {
     } else {
       callouts += `
         <div class="callout-box callout-neutral">
-          ${fmtDateShort(ev.date)}: ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote} (${Math.abs(ev.unit_delta_pct) < 1 ? "same unit price" : `${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)}`})
+          ${fmtDateShort(ev.date)}: ${esc(ev.old_size)} → ${esc(ev.new_size)}${pNote}${known ? ` (${Math.abs(ev.unit_delta_pct) < 1 ? "same unit price" : `${fmtPct(ev.unit_delta_pct)} per ${esc(ev.ub)}`})` : ""}
         </div>
       `;
     }
@@ -622,11 +622,9 @@ function renderInspector(openSheet = false) {
   $("insp-callouts").innerHTML = callouts;
 
   // Detail price history chart
-  const archData = (entry && entry.a && entry.a.length) ? entry.a : (it.a || []);
-  const offData = (entry && entry.o && entry.o.length) ? entry.o : (it.o || []);
-  $("insp-lg-arch").hidden = !archData.length;
-  $("insp-lg-paid").hidden = !(entry && entry.p && entry.p.length);
-  $("insp-lg-bon").hidden = !offData.length;
+  $("insp-lg-arch").hidden = !seriesFor(entry, it, "a").length;
+  $("insp-lg-paid").hidden = !entry?.p?.length;
+  $("insp-lg-bon").hidden = !seriesFor(entry, it, "o").length;
 
   const useUnit = state.unit === "unit" && it.gq > 0 && Boolean(it.ub);
   const { label: uLbl } = useUnit ? displayUnitInfo(it, it.gu) : { label: "" };
@@ -635,7 +633,7 @@ function renderInspector(openSheet = false) {
 
   // Unit-strict Same-Shelf Comparison (category|unit_basis)
   const shelfKey = `${it.c}|${it.ub}`;
-  const allPeerSKUs = (state.pub.shelves && (state.pub.shelves[shelfKey] || state.pub.shelves[it.c])) || [];
+  const allPeerSKUs = state.pub.shelves[shelfKey] || [];
   const allPeers = allPeerSKUs.map((id) => state.bySKU.get(id)).filter((p) => p && p.ub === it.ub);
 
   $("insp-ladder-section").hidden = allPeers.length < 2;
@@ -691,7 +689,7 @@ function renderInspector(openSheet = false) {
 
 function toggleBasketSKU(sku) {
   if (state.mode === "personal") {
-    // Keep personal edits strictly in memory — NEVER write personal SKUs into browser URL!
+    // Personal edits stay in memory: what someone buys must never end up in the URL.
     const existing = state.personal.entries.find((e) => e.s === sku);
     if (existing) {
       state.personal.entries = state.personal.entries.filter((e) => e.s !== sku);
@@ -699,9 +697,8 @@ function toggleBasketSKU(sku) {
       const it = state.bySKU.get(sku);
       if (it) {
         state.personal.entries.push({
-          s: it.s, t: it.t, active: true, u1: 12,
-          p: [{ d: state.todayDay, q: 12, c: it.now, ch: "del", o: 99999 }],
-          r: it.r || [], a: it.a || [], o: it.o || [], z: it.z || [],
+          s: it.s,
+          p: [{ d: state.todayDay, q: 12, c: it.now, o: 99999 }],
         });
       }
     }
@@ -736,6 +733,16 @@ function selectPeriod(periodKey) {
   renderInspector(false);
 }
 
+function selectScope(scope) {
+  state.scope = scope;
+  state.pageSize = 40;
+  state.selectedSKU = null;
+  if (scope === "basket") { state.sortBy = "spend"; state.sortDir = "desc"; }
+  else if (scope === "new") { state.sortBy = "new"; state.sortDir = "desc"; }
+  else { state.sortBy = "qty"; state.sortDir = "asc"; }
+  document.querySelectorAll("#scope-tabs .scope-btn").forEach((b) => b.classList.toggle("active", b.dataset.scope === scope));
+}
+
 function wireEvents() {
   // Period presets (Last 12m | 4 years)
   $("period-switch").addEventListener("click", (ev) => {
@@ -744,7 +751,7 @@ function wireEvents() {
     selectPeriod(btn.dataset.period);
   });
 
-  // Clickable Each-Year bars! Click year to inspect that year; click again to return to Last 12m
+  // Click a year to see it; click it again to go back to the last 12 months
   $("yoy-grid").addEventListener("click", (ev) => {
     const btn = ev.target.closest(".yoy-col[data-year]");
     if (!btn) return;
@@ -756,12 +763,7 @@ function wireEvents() {
   $("scope-tabs").addEventListener("click", (ev) => {
     const btn = ev.target.closest(".scope-btn");
     if (!btn) return;
-    state.scope = btn.dataset.scope;
-    state.pageSize = 40;
-    if (state.scope === "basket") { state.sortBy = "spend"; state.sortDir = "desc"; }
-    else if (state.scope === "new") { state.sortBy = "new"; state.sortDir = "desc"; }
-    else { state.sortBy = "qty"; state.sortDir = "asc"; }
-    document.querySelectorAll("#scope-tabs .scope-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    selectScope(btn.dataset.scope);
     populateAisles();
     renderTable();
     renderInspector(false);
@@ -773,12 +775,14 @@ function wireEvents() {
     if (!btn) return;
     if (btn.id === "new-aisle-toggle") {
       state.newMyAisles = !state.newMyAisles;
+      state.selectedSKU = null;
       populateAisles();
       renderTable();
       renderInspector(false);
       return;
     }
     state.filter = btn.dataset.filter;
+    state.selectedSKU = null;
     state.pageSize = 40;
     document.querySelectorAll('#filter-chips .chip-btn[data-filter]').forEach((b) => b.classList.toggle("active", b === btn));
     renderTable();
@@ -787,6 +791,7 @@ function wireEvents() {
 
   $("aisle-select").addEventListener("change", (ev) => {
     state.aisle = ev.target.value;
+    state.selectedSKU = null;
     state.pageSize = 40;
     renderTable();
     renderInspector(false);
@@ -816,12 +821,11 @@ function wireEvents() {
       state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
     } else {
       state.sortBy = key;
-      state.sortDir = key === "price" ? "asc" : "desc";
+      state.sortDir = key === "price" || key === "qty" ? "asc" : "desc";
     }
     renderTable();
   });
 
-  // Row selection (works on desktop, tablet <=1024px, AND mobile!)
   const handleRowClick = (ev) => {
     const addBtn = ev.target.closest("[data-toggle-sku]");
     if (addBtn) {
@@ -868,10 +872,8 @@ function wireEvents() {
     menuPop.hidden = true;
     state.mode = state.mode === "personal" ? "public" : "personal";
     state.period = "12m";
-    state.scope = "basket";
-    state.selectedSKU = null;
+    selectScope("basket");
     invalidateCache();
-    document.querySelectorAll("#scope-tabs .scope-btn").forEach((b) => b.classList.toggle("active", b.dataset.scope === "basket"));
     renderAll();
   });
   $("menu-import-emails").addEventListener("click", () => {
@@ -887,13 +889,12 @@ function wireEvents() {
     const q = input.value.trim().toLowerCase();
     if (q.length < 2) { results.hidden = true; return; }
     const tokens = q.split(/\s+/);
-    const inBasket = new Set(getCurrentPeriodData().rows.map((r) => r.it.s));
+    const inBasket = new Set(getAllEntries().map((e) => e.s));
     const hits = [];
     for (const it of state.pub.items) {
       const hay = `${it.t} ${it.b || ""} ${it.sh || ""}`.toLowerCase();
       if (tokens.every((tok) => hay.includes(tok))) {
         hits.push(it);
-        if (hits.length >= 40) break;
       }
     }
     hits.sort((a, b) => (inBasket.has(b.s) ? 1 : 0) - (inBasket.has(a.s) ? 1 : 0));
@@ -959,8 +960,7 @@ function wireEvents() {
     state.personal = bundle;
     state.mode = "personal";
     state.period = "12m";
-    state.scope = "basket";
-    state.selectedSKU = null;
+    selectScope("basket");
     invalidateCache();
     status.textContent = `Loaded ${bundle.delivery_shops} orders.`;
     renderAll();
@@ -993,30 +993,21 @@ async function init() {
   state.customSeeds = parseUrlBasket();
   const initialSKU = Number(new URLSearchParams(location.search).get("sku")) || null;
 
-  const isLocalHost = /^(localhost|127\.0\.0\.1|.*\.ts\.net|ah\.jjpcodes\.com)$/.test(location.hostname) ||
-    new URLSearchParams(location.search).get("local") === "1";
-  if (isLocalHost && !state.customSeeds) {
-    try {
-      const pResp = await fetch("./local/personal-basket.json");
-      if (pResp.ok) {
-        state.personal = await pResp.json();
-        for (const ex of state.personal.extra_items || []) {
-          if (!state.bySKU.has(ex.s)) state.bySKU.set(ex.s, ex);
-        }
-        state.mode = "personal";
-      }
-    } catch {
-      // Fall back cleanly to public Dutch staples basket
+  const pResp = await fetch("./local/personal-basket.json");
+  if (pResp.ok) {
+    state.personal = await pResp.json();
+    for (const ex of state.personal.extra_items || []) {
+      if (!state.bySKU.has(ex.s)) state.bySKU.set(ex.s, ex);
     }
-  }
-
-  if (initialSKU && state.bySKU.has(initialSKU)) {
-    state.selectedSKU = initialSKU;
+    if (!state.customSeeds) state.mode = "personal";
+  } else if (pResp.status !== 404) {
+    throw new Error(`Failed to load personal-basket.json (${pResp.status})`);
   }
 
   wireEvents();
   renderAll();
-  if (initialSKU && state.bySKU.has(initialSKU)) {
+  if (state.bySKU.has(initialSKU)) {
+    state.selectedSKU = initialSKU;
     renderInspector(true);
   }
 }

@@ -100,11 +100,12 @@
 
             <div class="toolbar-selects">
               <select id="mobile-sort-select" class="aisle-select mobile-only" aria-label="Sort products">
-                <option value="spend:desc">Sort: Spend</option>
-                <option value="absdiff:desc">Sort: Biggest impact</option>
+                <option value="spend:desc" data-scope="basket">Sort: Spend</option>
+                <option value="absdiff:desc" data-scope="basket">Sort: Biggest impact</option>
                 <option value="pct:desc">Sort: Price rises</option>
                 <option value="pct:asc">Sort: Price cuts</option>
-                <option value="qty:desc">Sort: Bought most</option>
+                <option value="qty:desc" data-scope="basket">Sort: Bought most</option>
+                <option value="qty:asc" data-scope="catalogue">Sort: Shelf rank</option>
                 <option value="price:asc">Sort: Cheapest unit</option>
               </select>
               <select id="aisle-select" class="aisle-select" aria-label="Filter by aisle">

@@ -610,6 +610,7 @@ select {
 
 .sort-btn:hover,
 .sort-btn.is-active { color: var(--ink); }
+.sort-btn:disabled { color: inherit; cursor: default; }
 
 .prod-table tbody tr {
   cursor: pointer;
@@ -815,7 +816,7 @@ select {
   flex-wrap: wrap;
 }
 
-/* Sticky Right Inspector (no nested scrollbar on normal content, no redundant stat tiles!) */
+/* Sticky right inspector */
 .insp-scrim {
   position: fixed;
   inset: 0;

@@ -1,5 +1,5 @@
 // Client-side Albert Heijn .eml / .mbox delivery receipt parser (UTF-8 + Base64 safe, deduplicated)
-import { dayFromISO, intervalAt } from "./core.js";
+import { dayFromISO, rawIntervalAt } from "./core.js";
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 const utf8Encoder = new TextEncoder();
@@ -65,7 +65,7 @@ function parseSingleEmail(raw) {
     .replace(/&amp;/g, "&");
 
   const lines = [];
-  // Use lookahead (?=\r?\n|$) so consecutive product lines are never skipped!
+  // The lookahead leaves the newline for the next product line.
   const re = /(?:^|\n)[ \t]*(\d{1,2})[ \t]+([A-Za-zÀ-ÿ0-9'’.,&%+\-\/ ]{3,70}?)[ \t]+(\d{1,3}[.,]\d{2})[ \t]+(\d{1,3}[.,]\d{2})[ \t]*(?=\r?\n|$)/g;
   let m;
   while ((m = re.exec(text)) !== null) {
@@ -109,8 +109,6 @@ export async function parseAHFiles(fileList, pubData) {
 
   if (!orders.length) return null;
 
-  const todayDay = dayFromISO(pubData.today);
-  const d1y = todayDay - 365;
   const accMap = new Map();
 
   for (let idx = 0; idx < orders.length; idx++) {
@@ -125,54 +123,20 @@ export async function parseAHFiles(fileList, pubData) {
       if (cands.length > 1) {
         let bestDiff = Infinity;
         for (const c of cands) {
-          const ref = intervalAt(c.r, day) || c.now;
+          const ref = rawIntervalAt(c.r, day) || c.now;
           const diff = Math.abs(ref - line.cents);
           if (diff < bestDiff) { bestDiff = diff; it = c; }
         }
       }
       let a = accMap.get(it.s);
       if (!a) {
-        a = { s: it.s, t: it.t, u1: 0, sh1: new Set(), ut: 0, sht: new Set(), p: [], last: 0, lastC: 0 };
+        a = { s: it.s, p: [] };
         accMap.set(it.s, a);
       }
-      a.ut += line.qty;
-      a.sht.add(idx);
-      if (day >= d1y) { a.u1 += line.qty; a.sh1.add(idx); }
-      if (day >= a.last) { a.last = day; a.lastC = line.cents; }
-      a.p.push({ d: day, q: line.qty, c: line.cents, ch: "del", o: idx + 1 });
+      a.p.push({ d: day, q: line.qty, c: line.cents, o: idx + 1 });
     }
   }
 
-  const entries = [];
-  for (const a of accMap.values()) {
-    const it = pubData.items.find((x) => x.s === a.s);
-    if (!it) continue;
-    entries.push({
-      s: a.s,
-      t: a.t,
-      active: a.u1 > 0,
-      former: a.u1 === 0,
-      u1: a.u1,
-      sh1: a.sh1.size,
-      ut: a.ut,
-      sht: a.sht.size,
-      spend_yr: Math.round(a.u1 * it.now) / 100,
-      last_paid_c: a.lastC,
-      p: a.p.sort((x, y) => x.d - y.d),
-      r: it.r || [],
-      a: it.a || [],
-      o: it.o || [],
-      z: it.z || [],
-    });
-  }
-
-  return {
-    delivery_shops: orders.length,
-    confirmed_shops: 0,
-    store_shops: 0,
-    yoy: [],
-    switches: [],
-    entries,
-    extra_items: [],
-  };
+  for (const a of accMap.values()) a.p.sort((x, y) => x.d - y.d);
+  return { delivery_shops: orders.length, switches: [], entries: [...accMap.values()] };
 }

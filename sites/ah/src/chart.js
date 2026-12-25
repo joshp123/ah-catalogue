@@ -8,6 +8,7 @@ import {
   fmtPct,
   fmtUnitForItem,
   qtyAtDay,
+  seriesFor,
 } from "./core.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -21,7 +22,7 @@ function el(tag, attrs = {}, text = null) {
   return node;
 }
 
-// Compute 3-4 clean human-rounded Y-axis ticks (e.g. €10, €11, €12, €13 — never €13.30 / €11.79 / €10.28!)
+// Compute 3-4 clean human-rounded Y-axis ticks
 function niceTicks(minV, maxV, targetCount = 3) {
   const span = Math.max(1e-6, maxV - minV);
   const rawStep = span / Math.max(1, targetCount - 1);
@@ -85,7 +86,7 @@ export function renderHeroCurve(svg, periodData, tipEl) {
   const sx = (d) => padL + ((d - minDay) / spanDay) * plotW;
   const sy = (v) => padT + (1 - (v - loY) / spanY) * plotH;
 
-  // Clean horizontal grid + signed % ticks (never struck through by curve!)
+  // Clean horizontal grid + signed % ticks
   for (const val of ticks) {
     const yy = sy(val);
     const isZero = Math.abs(val) < 0.01;
@@ -95,7 +96,7 @@ export function renderHeroCurve(svg, periodData, tipEl) {
       "stroke-width": 1,
       "stroke-dasharray": isZero ? "3 3" : null,
     }));
-    const lbl = isZero ? "0%" : (val > 0 ? `+${Math.round(val)}%` : `−${Math.abs(Math.round(val))}%`);
+    const lbl = isZero ? "0%" : fmtPct(val, Number.isInteger(val) ? 0 : 1);
     svg.appendChild(el("text", {
       x: padL - 8, y: yy + 3.5, "text-anchor": "end",
       fill: isZero ? "#3b5568" : "#6f8799", "font-size": 10.5, "font-weight": isZero ? 700 : 500,
@@ -222,14 +223,14 @@ function priceValAtDay(item, zList, day, rawCents, useUnit) {
   return q > 0 ? (rawCents / 100) / q : rawCents / 100;
 }
 
-// Row sparkline on a CONSISTENT relative scale (min ±15% span so tiny 1.6% wiggles look flat, not cliffs!)
+// Row sparkline on a scale of at least ±15%, so that small changes look small
 export function renderSparklineSVG(item, entry, unitMode, minDay, maxDay) {
   const W = 80;
   const H = 24;
   const padY = 3;
-  const intervals = (entry && entry.r && entry.r.length) ? entry.r : (item?.r || []);
-  const purchases = (entry && entry.p) ? entry.p : [];
-  const zList = (entry && entry.z && entry.z.length) ? entry.z : (item?.z || []);
+  const intervals = seriesFor(entry, item, "r");
+  const purchases = entry?.p || [];
+  const zList = seriesFor(entry, item, "z");
   const useUnit = unitMode === "unit" && item && item.gq > 0 && Boolean(item.ub);
 
   const ivs = intervals.filter((iv) => iv[1] >= minDay && iv[0] <= maxDay);
@@ -288,11 +289,11 @@ export function renderSparklineSVG(item, entry, unitMode, minDay, maxDay) {
 // Detail chart: breaks on gaps > 90d, isolated archive rings, comparison-date marker, clean rounded ticks
 export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDesc, tipEl) {
   svg.replaceChildren();
-  const ivs = (entry && entry.r && entry.r.length) ? entry.r : (item.r || []);
-  const arch = (entry && entry.a && entry.a.length) ? entry.a : (item.a || []);
-  const offers = (entry && entry.o && entry.o.length) ? entry.o : (item.o || []);
-  const dots = (entry && entry.p) ? entry.p : [];
-  const zList = (entry && entry.z && entry.z.length) ? entry.z : (item.z || []);
+  const ivs = seriesFor(entry, item, "r");
+  const arch = seriesFor(entry, item, "a");
+  const offers = seriesFor(entry, item, "o");
+  const dots = entry?.p || [];
+  const zList = seriesFor(entry, item, "z");
 
   const W = 440;
   const H = 164;
@@ -307,10 +308,9 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
   const useUnit = unitMode === "unit" && item.gq > 0 && Boolean(item.ub);
   const toVal = (day, rawCents) => priceValAtDay(item, zList, day, rawCents, useUnit);
   const { scale: uScale } = useUnit ? displayUnitInfo(item, item.gu) : { scale: 1 };
-  const fmtTick = (v) => `€${(v * uScale + 1e-9).toFixed(v * uScale >= 10 ? 0 : 2)}`;
   const fmtTip = (v) => useUnit ? fmtUnitForItem(item, v) : fmtEur(v, 2);
 
-  // Split weekly intervals around genuine size changes (skip 1-week artefacts where price drops right after)
+  // Split intervals where the pack size changed: the unit price changes there
   const stepSegs = [];
   for (const iv of ivs) {
     let curStart = iv[0];
@@ -346,9 +346,8 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
   if (!Number.isFinite(minV)) return;
   const padV = Math.max((maxV - minV) * 0.14, minV * 0.06);
   const ticks = niceTicks(Math.max(0, (minV - padV) * uScale), (maxV + padV) * uScale, 4).map((t) => t / uScale);
-  const tickStepScaled = ticks.length > 1 ? (ticks[1] - ticks[0]) * uScale : 1;
-  const tickDec = tickStepScaled < 1 ? 2 : 0;
-  const fmtTickClean = (v) => `€${(v * uScale + 1e-9).toFixed(tickDec)}`;
+  const tickDec = ticks.every((v) => Math.abs(v * uScale - Math.round(v * uScale)) < 1e-6) ? 0 : 2;
+  const fmtTick = (v) => `€${(v * uScale + 1e-9).toFixed(tickDec)}`;
   const loV = ticks[0];
   const hiV = ticks[ticks.length - 1];
   const spanD = Math.max(30, maxDay - minDay);
@@ -364,7 +363,7 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
     svg.appendChild(el("text", {
       x: padL - 7, y: yy + 3.5, "text-anchor": "end",
       fill: "#5e788b", "font-size": 10.5, "font-weight": 600,
-    }, fmtTickClean(val)));
+    }, fmtTick(val)));
   }
 
   // Year ticks on X-axis
@@ -382,7 +381,7 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
     }, String(yr)));
   }
 
-  // Subtle shaded band highlighting the active selected period!
+  // Subtle shaded band for the selected period
   const pX0 = sx(Math.max(minDay, periodDesc.startDay));
   const pX1 = sx(Math.min(maxDay, periodDesc.endDay));
   if (pX1 > pX0 + 4) {
@@ -407,25 +406,7 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
     }));
   }
 
-  // Isolated pre-2022 Archive observations (open rings ONLY — never joined with fake lines across gaps!)
-  for (const a of arch) {
-    const v = toVal(a[0], a[1]);
-    const c = el("circle", {
-      cx: sx(a[0]), cy: sy(v), r: 3.3,
-      fill: "#f7fafd", stroke: "#6e8596", "stroke-width": 1.6, style: "cursor:pointer",
-    });
-    c.addEventListener("mouseenter", () => {
-      if (!tipEl) return;
-      tipEl.textContent = `Archive ${fmtDateShort(a[0])}: ${fmtTip(v)} (${fmtCents(a[1])})`;
-      tipEl.hidden = false;
-      tipEl.style.left = `${Math.max(4, Math.min(55, (sx(a[0]) / W) * 100))}%`;
-      tipEl.style.top = "2px";
-    });
-    c.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
-    svg.appendChild(c);
-  }
-
-  // Solid weekly regular shelf step-line — BREAKS cleanly across gaps > 90 days!
+  // Solid weekly regular shelf step-line, broken at gaps of more than 90 days
   if (stepSegs.length) {
     let path = "";
     for (let i = 0; i < stepSegs.length; i++) {
@@ -453,25 +434,7 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
     }
   }
 
-  // Bought receipt dots
-  for (const d of dots) {
-    const v = toVal(d.d, d.c);
-    const c = el("circle", {
-      cx: sx(d.d), cy: sy(v), r: 3.1,
-      fill: "#0c1f2e", stroke: "#f7fafd", "stroke-width": 1, style: "cursor:pointer",
-    });
-    c.addEventListener("mouseenter", () => {
-      if (!tipEl) return;
-      tipEl.textContent = `Bought ${d.q}× at ${fmtTip(v)} (${fmtCents(d.c)}) on ${fmtDateShort(d.d)}`;
-      tipEl.hidden = false;
-      tipEl.style.left = `${Math.max(4, Math.min(52, (sx(d.d) / W) * 100))}%`;
-      tipEl.style.top = "2px";
-    });
-    c.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
-    svg.appendChild(c);
-  }
-
-  // Hover scrub along shelf line
+  // Hover: above the bands and lines, below the rings and dots, which have their own
   const hit = el("rect", { x: padL, y: padT, width: plotW, height: plotH, fill: "transparent", style: "cursor:crosshair" });
   hit.addEventListener("mousemove", (ev) => {
     if (!tipEl || !stepSegs.length) return;
@@ -489,5 +452,41 @@ export function renderDetailChart(svg, item, entry, unitMode, todayDay, periodDe
     tipEl.style.top = "2px";
   });
   hit.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
-  svg.insertBefore(hit, svg.firstChild);
+  svg.appendChild(hit);
+
+  // Isolated pre-2022 Archive observations (open rings, not joined: the prices in between are unknown)
+  for (const a of arch) {
+    const v = toVal(a[0], a[1]);
+    const c = el("circle", {
+      cx: sx(a[0]), cy: sy(v), r: 3.3,
+      fill: "#f7fafd", stroke: "#6e8596", "stroke-width": 1.6, style: "cursor:pointer",
+    });
+    c.addEventListener("mouseenter", () => {
+      if (!tipEl) return;
+      tipEl.textContent = `Archive ${fmtDateShort(a[0])}: ${fmtTip(v)} (${fmtCents(a[1])})`;
+      tipEl.hidden = false;
+      tipEl.style.left = `${Math.max(4, Math.min(55, (sx(a[0]) / W) * 100))}%`;
+      tipEl.style.top = "2px";
+    });
+    c.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
+    svg.appendChild(c);
+  }
+
+  // Bought receipt dots
+  for (const d of dots) {
+    const v = toVal(d.d, d.c);
+    const c = el("circle", {
+      cx: sx(d.d), cy: sy(v), r: 3.1,
+      fill: "#0c1f2e", stroke: "#f7fafd", "stroke-width": 1, style: "cursor:pointer",
+    });
+    c.addEventListener("mouseenter", () => {
+      if (!tipEl) return;
+      tipEl.textContent = `Bought ${d.q}× at ${fmtTip(v)} (${fmtCents(d.c)}) on ${fmtDateShort(d.d)}`;
+      tipEl.hidden = false;
+      tipEl.style.left = `${Math.max(4, Math.min(52, (sx(d.d) / W) * 100))}%`;
+      tipEl.style.top = "2px";
+    });
+    c.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
+    svg.appendChild(c);
+  }
 }
