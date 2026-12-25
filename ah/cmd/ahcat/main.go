@@ -101,14 +101,12 @@ func main() {
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 		gmailDB := fs.String("gmail-sqlite", "", "Read-only SQLite messages DB path (columns: id, time, from_address, subject, body)")
 		outLines := fs.String("out-lines", "", "Output TSV path for item lines")
-		outOrders := fs.String("out-orders", "", "Output TSV path for order summaries (including Bonusvoordeel)")
-		outBonus := fs.String("out-bonus", "", "Output TSV path for itemized Bonus/Premium/Miles lines")
 		_ = fs.Parse(args)
 		if *gmailDB == "" {
 			fmt.Fprintln(os.Stderr, "--gmail-sqlite is required")
 			os.Exit(2)
 		}
-		err = runParseAHEmails(*gmailDB, *outLines, *outOrders, *outBonus)
+		err = runParseAHEmails(*gmailDB, *outLines)
 
 	case "export-site":
 		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -116,24 +114,16 @@ func main() {
 		publicOut := fs.String("public-out", "", "Output path for public site JSON (zero PII)")
 		personalOut := fs.String("personal-out", "", "Optional output path for private personal basket JSON (strictly outside git)")
 		linesTSV := fs.String("lines-tsv", "", "Optional parsed delivery lines TSV")
-		ordersTSV := fs.String("orders-tsv", "", "Optional parsed delivery orders TSV")
-		bonusTSV := fs.String("bonus-tsv", "", "Optional parsed delivery bonus TSV")
 		posJSON := fs.String("pos-receipts-json", "", "Optional in-store POS kassabonnen JSON")
-		needsTSV := fs.String("needs-tsv", "", "Optional household staple needs TSV")
 		productsTSV := fs.String("products-tsv", "", "Optional household staple SKU mapping TSV")
-		todayISO := fs.String("today", "", "Override today ISO date (YYYY-MM-DD)")
 		_ = fs.Parse(args)
-		err = runExportSite(export.Options{
-			DBPath:          *dbPath,
+		err = runExportSite(*dbPath, export.Options{
 			PublicOut:       *publicOut,
 			PersonalOut:     *personalOut,
 			LinesTSV:        *linesTSV,
-			OrdersTSV:       *ordersTSV,
-			BonusTSV:        *bonusTSV,
 			POSReceiptsJSON: *posJSON,
-			NeedsTSV:        *needsTSV,
 			ProductsTSV:     *productsTSV,
-			TodayISO:        *todayISO,
+			Today:           time.Now(),
 		})
 
 	case "serve":
@@ -566,18 +556,13 @@ func runStatus(dbPath string) error {
 	return nil
 }
 
-func runParseAHEmails(gmailDB, outLines, outOrders, outBonus string) error {
+func runParseAHEmails(gmailDB, outLines string) error {
 	orders, stats, err := receipts.ParseFromGmailSQLite(gmailDB)
 	if err != nil {
 		return err
 	}
-	if outLines != "" || outOrders != "" {
-		if err := receipts.WriteTSVs(orders, outLines, outOrders); err != nil {
-			return err
-		}
-	}
-	if outBonus != "" {
-		if err := receipts.WriteBonusTSV(orders, outBonus); err != nil {
+	if outLines != "" {
+		if err := receipts.WriteLinesTSV(orders, outLines); err != nil {
 			return err
 		}
 	}
@@ -586,8 +571,8 @@ func runParseAHEmails(gmailDB, outLines, outOrders, outBonus string) error {
 	return nil
 }
 
-func runExportSite(opts export.Options) error {
-	st, err := store.Open(opts.DBPath)
+func runExportSite(dbPath string, opts export.Options) error {
+	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
@@ -596,21 +581,10 @@ func runExportSite(opts export.Options) error {
 	if err != nil {
 		return err
 	}
-	summary := map[string]any{
-		"live_items":     pub.LiveCount,
-		"shelves":        len(pub.Shelves),
-		"cpi_months":     len(pub.CPI),
-		"default_basket": len(pub.DefaultBasket),
-	}
+	fmt.Printf("[export-site] public: %d products, %d shelves, %d CPI months\n", len(pub.Items), len(pub.Shelves), len(pub.CPI))
 	if pers != nil {
-		summary["personal_active"] = pers.ActiveCount
-		summary["personal_former"] = pers.FormerCount
-		summary["personal_windows"] = pers.Windows
-		summary["personal_yoy"] = pers.YoY
-		summary["personal_switches"] = len(pers.Switches)
+		fmt.Printf("[export-site] personal: %d products bought, %d switches, %d receipt lines matched no product\n", len(pers.Entries), len(pers.Switches), pers.Unmatched)
 	}
-	jb, _ := json.MarshalIndent(summary, "", "  ")
-	fmt.Println(string(jb))
 	return nil
 }
 

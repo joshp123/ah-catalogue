@@ -7,9 +7,13 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	ahv1 "github.com/joshp123/ah-catalogue/ah/gen/ah/v1"
+	"github.com/joshp123/ah-catalogue/ah/internal/export"
 	"github.com/joshp123/ah-catalogue/ah/internal/store"
 )
 
@@ -98,5 +102,68 @@ func TestSyncFailsAndKeepsLastCatalogueWhenAHIsIncomplete(t *testing.T) {
 	}
 	if now != 119 || !strings.HasSuffix(image, "/AHI_1_r1_large.png") {
 		t.Errorf("got price %d and image %s", now, image)
+	}
+}
+
+// Prices imported up to three days ago must run on into the prices ahcat has collected since.
+func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ah.sqlite")
+	ah := &fakeAH{products: []string{product(1, "AH Melk", 1.19, 1.19)}, totalFound: 1, bonus: "[]", restStatus: 200}
+	useFakeAH(t, ah)
+	ctx := context.Background()
+	now := time.Now()
+	day := func(n int) string { return now.AddDate(0, 0, n).UTC().Format("2006-01-02") }
+
+	if err := runSyncCatalog(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE fetch SET fetched_at = ?`, day(-1)+"T04:15:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceExternalIntervals("ahprijsindex_full", []*ahv1.ExternalPriceInterval{
+		{Sku: 1, ValidFrom: day(-400), ValidUntil: day(-3), PriceCents: 109, Title: "AH Melk"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	// Tonight the milk costs more and is on Bonus until next week, and there is a new product.
+	ah.products = []string{product(1, "AH Melk", 0.99, 1.29), product(2, "AH Karnemelk", 1.49, 1.49)}
+	ah.totalFound = 2
+	ah.bonus = fmt.Sprintf(`[{"webshopId":1,"isBonus":true,"bonusStartDate":%q,"bonusEndDate":%q}]`, day(0), day(6))
+	if err := runSyncCatalog(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err = store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	pub, _, err := export.ExportSite(st.DB, export.Options{Today: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	melk, karnemelk := pub.Items[0], pub.Items[1]
+	var prices []int
+	for _, iv := range melk.Intervals {
+		prices = append(prices, iv[2])
+	}
+	if !slices.Equal(prices, []int{109, 119, 129}) {
+		t.Errorf("price history is %v", melk.Intervals)
+	}
+	if melk.Bonus == nil || melk.Bonus.EffCents != 99 || melk.IsNew {
+		t.Errorf("melk: bonus %+v, new %v", melk.Bonus, melk.IsNew)
+	}
+	if !karnemelk.IsNew || karnemelk.FirstSeen != day(0) {
+		t.Errorf("karnemelk: new %v, first seen %q", karnemelk.IsNew, karnemelk.FirstSeen)
+	}
+
+	if _, _, err := export.ExportSite(st.DB, export.Options{Today: now.AddDate(0, 0, 2)}); err == nil {
+		t.Error("two days without a sync, and the old prices were exported as today's")
 	}
 }

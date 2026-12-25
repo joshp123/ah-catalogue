@@ -1,6 +1,10 @@
 package receipts
 
-import "testing"
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseDeliverySlip2026(t *testing.T) {
 	body := `
@@ -21,15 +25,12 @@ Bonusvoordeel
 Dr. Oetker Ristorante pizza    -2.50
 Overig totaal    0.35
 `
-	ord, err := ParseEmailBody("Je boodschappen komen eraan!", "2026-01-15T12:58:00+01:00", body)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	ord := ParseEmailBody("Je boodschappen komen eraan!", "2026-01-15T12:58:00+01:00", body)
 	if ord.OrderNumber != "999000001" || ord.DeliveryDate != "2026-01-15" {
 		t.Fatalf("got order=%s date=%s", ord.OrderNumber, ord.DeliveryDate)
 	}
-	if len(ord.Lines) != 3 || ord.ComputedLinesC != 2023 || ord.BonusTotalC != 250 {
-		t.Fatalf("unexpected parse: lines=%d computed=%d bonus=%d", len(ord.Lines), ord.ComputedLinesC, ord.BonusTotalC)
+	if len(ord.Lines) != 3 || ord.ComputedLinesC != 2023 {
+		t.Fatalf("unexpected parse: lines=%d computed=%d", len(ord.Lines), ord.ComputedLinesC)
 	}
 }
 
@@ -70,14 +71,42 @@ Boodschappen 2
 Bonusvoordeel
 -8.30
 `
-	ord, err := ParseEmailBody("Bedankt voor jouw bestelling voor woensdag 15 januari 2020 18:00-20:00", "2020-01-14T23:34:53+01:00", body)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	ord := ParseEmailBody("Bedankt voor jouw bestelling voor woensdag 15 januari 2020 18:00-20:00", "2020-01-14T23:34:53+01:00", body)
 	if ord.OrderNumber != "999000002" || ord.DeliveryDate != "2020-01-15" {
 		t.Fatalf("got order=%s date=%s", ord.OrderNumber, ord.DeliveryDate)
 	}
-	if len(ord.Lines) != 2 || ord.ComputedLinesC != 1774 || ord.BonusTotalC != 830 || len(ord.BonusLines) != 1 {
-		t.Fatalf("unexpected parse: lines=%d computed=%d bonus=%d bonusLines=%d", len(ord.Lines), ord.ComputedLinesC, ord.BonusTotalC, len(ord.BonusLines))
+	if len(ord.Lines) != 2 || ord.ComputedLinesC != 1774 {
+		t.Fatalf("unexpected parse: lines=%d computed=%d", len(ord.Lines), ord.ComputedLinesC)
+	}
+}
+
+func TestCancelledOrderDoesNotHideItsReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gmail.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE messages (time, from_address, subject, body)`); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := func(number string) string {
+		return "Jouw bestelling: " + number + "\nBezorging op woensdag 15 januari 2020\nBoodschappen 1  Aantal  Prijs  Totaal\nAH Mozzarella    3    0.85    2.55\n"
+	}
+	for _, m := range [][3]string{
+		{"2020-01-13", "Bedankt voor jouw bestelling", confirmed("999000001")},
+		{"2020-01-14", "Je bestelling voor woensdag 15 januari 2020 is geannuleerd", "Bestelnummer: 999000001"},
+		{"2020-01-14", "Bedankt voor jouw bestelling", confirmed("999000002")},
+	} {
+		if _, err := db.Exec(`INSERT INTO messages VALUES (?, 'x@ah.nl', ?, ?)`, m[0], m[1], m[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orders, _, err := ParseFromGmailSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orders) != 1 || orders[0].OrderNumber != "999000002" {
+		t.Fatalf("got %d orders, want only 999000002", len(orders))
 	}
 }

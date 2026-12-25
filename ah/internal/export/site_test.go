@@ -35,12 +35,15 @@ func TestComputeGrossUnitEurConsistency(t *testing.T) {
 
 func TestCleanSizeChangesFiltersNotationAndFlips(t *testing.T) {
 	raw := []rawSizeRow{
-		{Source: "ahprijsindex_full", SKU: 1, ChangedDate: "2024-06-03", OldSize: "750 ml", NewSize: "0,75 l", PriceAtChangeCents: 219},
-		{Source: "ahprijsindex_full", SKU: 2, ChangedDate: "2025-05-05", OldSize: "220 g", NewSize: "125 g", PriceAtChangeCents: 89},
-		{Source: "ahprijsindex_full", SKU: 3, ChangedDate: "2026-05-11", OldSize: "850 g", NewSize: "800 g", PriceAtChangeCents: 599},
-		{Source: "checkjebon", SKU: 3, ChangedDate: "2026-05-14", OldSize: "850 g", NewSize: "800 g", PriceAtChangeCents: 599},
-		{Source: "ahprijsindex_full", SKU: 4, ChangedDate: "2026-01-05", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
-		{Source: "ahprijsindex_full", SKU: 4, ChangedDate: "2026-02-02", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
+		{SKU: 1, ChangedDate: "2024-06-03", OldSize: "750 ml", NewSize: "0,75 l", PriceAtChangeCents: 219},
+		{SKU: 2, ChangedDate: "2025-05-05", OldSize: "220 g", NewSize: "125 g", PriceAtChangeCents: 89},
+		{SKU: 3, ChangedDate: "2026-05-11", OldSize: "850 g", NewSize: "800 g", PriceAtChangeCents: 599},
+		{SKU: 3, ChangedDate: "2026-05-14", OldSize: "850 g", NewSize: "800 g", PriceAtChangeCents: 599},
+		{SKU: 4, ChangedDate: "2026-01-05", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
+		{SKU: 4, ChangedDate: "2026-02-02", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
+		{SKU: 5, ChangedDate: "2026-01-05", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
+		{SKU: 5, ChangedDate: "2026-02-02", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
+		{SKU: 5, ChangedDate: "2026-04-06", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
 	}
 	res := CleanSizeChanges(raw, func(int64, int) int { return 599 })
 	if len(res[1]) != 0 {
@@ -55,21 +58,11 @@ func TestCleanSizeChangesFiltersNotationAndFlips(t *testing.T) {
 	if len(res[4]) != 0 {
 		t.Fatalf("expected reverting flip-flop 500g->450g->500g to be stripped, got %+v", res[4])
 	}
-}
-
-func TestVerifyInvariantsCatchesBrokenMath(t *testing.T) {
-	badImp := 8.00
-	pub := &PublicBundle{Items: []CatalogItem{{SKU: 471751, Title: "Cannellini", GrossQty: 0.4, RegularCents: 139, GrossUnitEur: 3.475}}}
-	pers := &PersonalBundle{
-		Windows: map[string]WindowSummary{"1y": {MatchedSKU: 1}},
-		Entries: []PersonalEntry{{SKU: 471751, Title: "Cannellini", Active: true, Units1Y: 16, Then1YCents: 119, Impact1YEur: &badImp}},
+	if len(res[5]) != 1 || res[5][0].Date != "2026-04-06" {
+		t.Fatalf("expected the shrink that stayed, got %+v", res[5])
 	}
-	if err := VerifyInvariants(pub, pers); err == nil {
-		t.Fatal("expected VerifyInvariants to reject 16 * 0.20 = 3.20 != 8.00")
-	}
-	goodImp := 3.20
-	pers.Entries[0].Impact1YEur = &goodImp
-	if err := VerifyInvariants(pub, pers); err != nil {
-		t.Fatalf("expected valid math to pass, got: %v", err)
+	res = CleanSizeChanges(raw, func(int64, int) int { return 0 })
+	if len(res[3]) != 1 || res[3][0].DeltaPct != 0 {
+		t.Fatalf("expected no unit price change without a price before, got %+v", res[3])
 	}
 }
