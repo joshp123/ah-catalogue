@@ -198,6 +198,9 @@ func runSyncCatalog(ctx context.Context, dbPath string) error {
 			totalFound = res.TotalFound
 		}
 		if len(res.Products) == 0 {
+			if page == 0 {
+				return failScan("failed", "AH's search returned no products")
+			}
 			break
 		}
 		items := make([]store.FetchItem, 0, len(res.Products))

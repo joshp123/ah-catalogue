@@ -265,18 +265,21 @@ func CleanSizeChanges(raw []rawSizeRow, intervalLookup func(sku int64, day int) 
 	out := make(map[int64][]SizeEvent, len(bySKU))
 	for sku, evs := range bySKU {
 		sort.Slice(evs, func(i, j int) bool { return evs[i].Day < evs[j].Day })
-		// Two sources report the same change some weeks apart, and AH sometimes undoes one.
-		var clean []SizeEvent
+		// Two sources report the same change some weeks apart, and AH sometimes undoes one. Drop the
+		// repeats first: a repeated undo would otherwise be left without the change it undoes.
+		var once, clean []SizeEvent
 		for _, e := range evs {
-			if n := len(clean); n > 0 && e.Day-clean[n-1].Day <= 150 {
-				prev := clean[n-1]
-				if sameQty(e.OldQty, prev.OldQty) && sameQty(e.NewQty, prev.NewQty) {
-					continue
-				}
-				if sameQty(e.OldQty, prev.NewQty) && sameQty(e.NewQty, prev.OldQty) {
-					clean = clean[:n-1]
-					continue
-				}
+			if n := len(once); n > 0 && e.Day-once[n-1].Day <= 150 &&
+				sameQty(e.OldQty, once[n-1].OldQty) && sameQty(e.NewQty, once[n-1].NewQty) {
+				continue
+			}
+			once = append(once, e)
+		}
+		for _, e := range once {
+			if n := len(clean); n > 0 && e.Day-clean[n-1].Day <= 150 &&
+				sameQty(e.OldQty, clean[n-1].NewQty) && sameQty(e.NewQty, clean[n-1].OldQty) {
+				clean = clean[:n-1]
+				continue
 			}
 			clean = append(clean, e)
 		}
@@ -814,10 +817,10 @@ func buildPersonalBundle(
 				}
 				sku := pos.PosToSku[strconv.Itoa(pl.ID)]
 				cents := int(math.Round((pl.Amount.Amount / qty) * 100))
-				// A fractional quantity is a weight: count it in packs instead.
-				if it := bySKU[sku]; qty != math.Floor(qty) && it != nil && it.RegularCents > 0 {
-					qty = (pl.Amount.Amount * 100.0) / float64(it.RegularCents)
-					cents = it.RegularCents
+				// A fractional quantity is a weight: count it in packs, at the price of that day.
+				if packC := priceNearDay(sku, d); qty != math.Floor(qty) && packC > 0 {
+					qty = (pl.Amount.Amount * 100.0) / float64(packC)
+					cents = packC
 				}
 				add(sku, pl.Name, "pos:"+det.ID, d, qty, cents)
 			}

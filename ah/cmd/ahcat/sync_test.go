@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -89,6 +90,10 @@ func TestSyncFailsAndKeepsLastCatalogueWhenAHIsIncomplete(t *testing.T) {
 	if err := runSyncCatalog(ctx, db); err == nil {
 		t.Error("sync that saw 1 of 22000 products succeeded")
 	}
+	ah.products, ah.totalFound = nil, 0
+	if err := runSyncCatalog(ctx, db); err == nil {
+		t.Error("sync succeeded when the search returned nothing")
+	}
 
 	st, err := store.Open(db)
 	if err != nil {
@@ -144,7 +149,13 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	pub, _, err := export.ExportSite(st.DB, export.Options{Today: now})
+	// Loose milk from a shop, bought when a pack cost 1.09.
+	receipts := filepath.Join(filepath.Dir(db), "receipts.json")
+	if err := os.WriteFile(receipts, []byte(fmt.Sprintf(`{"posToSku":{"7":1},"details":[{"id":"r","dateTime":%q,
+		"products":[{"id":7,"name":"MELK","quantity":2.5,"amount":{"amount":5.45}}]}]}`, day(-200)+"T12:00:00")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pub, personal, err := export.ExportSite(st.DB, export.Options{Today: now, POSReceiptsJSON: receipts, PersonalOut: filepath.Join(filepath.Dir(db), "personal.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +169,9 @@ func TestExportContinuesImportedHistoryWithOwnPrices(t *testing.T) {
 	}
 	if melk.Bonus == nil || melk.Bonus.EffCents != 99 || melk.IsNew {
 		t.Errorf("melk: bonus %+v, new %v", melk.Bonus, melk.IsNew)
+	}
+	if got := personal.Entries[0].Purchases[0]; got.Qty != 5 || got.PaidC != 109 {
+		t.Errorf("weighed purchase is %+v, want 5 packs at 109", got)
 	}
 	if !karnemelk.IsNew || karnemelk.FirstSeen != day(0) {
 		t.Errorf("karnemelk: new %v, first seen %q", karnemelk.IsNew, karnemelk.FirstSeen)

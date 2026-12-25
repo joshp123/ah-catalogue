@@ -44,6 +44,10 @@ func TestCleanSizeChangesFiltersNotationAndFlips(t *testing.T) {
 		{SKU: 5, ChangedDate: "2026-01-05", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
 		{SKU: 5, ChangedDate: "2026-02-02", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
 		{SKU: 5, ChangedDate: "2026-04-06", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
+		{SKU: 6, ChangedDate: "2026-01-05", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
+		{SKU: 6, ChangedDate: "2026-01-08", OldSize: "500 g", NewSize: "450 g", PriceAtChangeCents: 200},
+		{SKU: 6, ChangedDate: "2026-02-02", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
+		{SKU: 6, ChangedDate: "2026-02-05", OldSize: "450 g", NewSize: "500 g", PriceAtChangeCents: 200},
 	}
 	res := CleanSizeChanges(raw, func(int64, int) int { return 599 })
 	if len(res[1]) != 0 {
@@ -57,6 +61,9 @@ func TestCleanSizeChangesFiltersNotationAndFlips(t *testing.T) {
 	}
 	if len(res[4]) != 0 {
 		t.Fatalf("expected reverting flip-flop 500g->450g->500g to be stripped, got %+v", res[4])
+	}
+	if len(res[6]) != 0 {
+		t.Fatalf("expected a flip reported by two sources to be stripped, got %+v", res[6])
 	}
 	if len(res[5]) != 1 || res[5][0].Date != "2026-04-06" {
 		t.Fatalf("expected the shrink that stayed, got %+v", res[5])
